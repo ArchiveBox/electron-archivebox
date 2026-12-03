@@ -59,7 +59,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
       - run: npm ci
       - name: Validate released server version
@@ -130,7 +130,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
       - run: npm ci
       - name: Set the release version for this main run
@@ -223,7 +223,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
       - run: npm ci
       - name: Set the release version for this main run
@@ -295,7 +295,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 26
       - uses: actions/download-artifact@v5
         with:
           name: archivebox-screenshots-linux
@@ -331,7 +331,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 26
       - name: Resolve this run's release version
         run: node scripts/release-version.js
       - uses: actions/download-artifact@v5
