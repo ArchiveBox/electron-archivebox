@@ -42,7 +42,7 @@ jobs:
       # BEGIN REPOSITORY-SPECIFIC BUILD
       - uses: actions/setup-node@v5
         with:
-          node-version: 26.14.0
+          node-version: 26
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.13'
