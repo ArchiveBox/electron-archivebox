@@ -39,6 +39,10 @@ jobs:
       key: ${{ steps.check.outputs.key }}
       backend: ${{ steps.check.outputs.backend }}
     steps:
+      - name: Set up Node.js 26
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '26'
       - id: check
         # Stable server releases also need the real app journey against that
         # exact backend; a build alone cannot verify client/server compatibility.
@@ -54,6 +58,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # Select Node before job commands; restore package caches after checkout.
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v5
+        with:
+          node-version: '26'
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -125,6 +134,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
+      # Select Node before job commands; restore package caches after checkout.
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v5
+        with:
+          node-version: '26'
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -218,6 +232,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
+      # Select Node before job commands; restore package caches after checkout.
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v5
+        with:
+          node-version: '26'
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -290,12 +309,13 @@ jobs:
     if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     steps:
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v5
+        with:
+          node-version: '26'
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 26
       - uses: actions/download-artifact@v5
         with:
           name: archivebox-screenshots-linux
@@ -326,12 +346,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v5
+        with:
+          node-version: '26'
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 26
       - name: Resolve this run's release version
         run: node scripts/release-version.js
       - uses: actions/download-artifact@v5
@@ -358,4 +379,8 @@ jobs:
     if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-26.04
     steps:
+      - name: Set up Node.js 26
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '26'
       - run: echo 'Scheduled gallery completed successfully.'
