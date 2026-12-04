@@ -58,11 +58,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      # Select Node before job commands; restore package caches after checkout.
-      - name: Set up Node.js 26
-        uses: actions/setup-node@v5
-        with:
-          node-version: '26'
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -134,11 +129,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      # Select Node before job commands; restore package caches after checkout.
-      - name: Set up Node.js 26
-        uses: actions/setup-node@v5
-        with:
-          node-version: '26'
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -232,11 +222,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
-      # Select Node before job commands; restore package caches after checkout.
-      - name: Set up Node.js 26
-        uses: actions/setup-node@v5
-        with:
-          node-version: '26'
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
