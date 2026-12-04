@@ -1,0 +1,19 @@
+.github/workflows/ci.yml
+  s_1cccbdc93e7585::t_61862085dc620a 60-65,67-68,136-141,143-144,234-239,241-242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17751a0fa79cd72d4d53ff98c9d8e54a949388ab",
+  "prompts": {},
+  "sessions": {
+    "s_1cccbdc93e7585": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c67-b0ab-77c1-addc-8c01d1cdde40",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
