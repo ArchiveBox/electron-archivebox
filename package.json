@@ -30,7 +30,7 @@
     "@electron-forge/cli": "^8.0.1",
     "@electron-forge/maker-deb": "^8.0.1",
     "@electron-forge/maker-dmg": "^8.0.1",
-    "@electron-forge/maker-rpm": "^8.0.1",
+    "@electron-forge/maker-rpm": "^8.1.2",
     "@electron-forge/maker-squirrel": "^8.0.1",
     "electron": "^45.3.2",
     "eslint": "^10.16.0",
