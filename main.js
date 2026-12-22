@@ -143,6 +143,7 @@ const navigateArchive = route => {
     if (!mainWindow || state.phase !== 'running') return
     if (!archiveView) {
         archiveView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } })
+        archiveView.webContents.setUserAgent(archiveView.webContents.getUserAgent() + ' ArchiveBoxNative/Electron')
         configureWindowSecurity(archiveView)
         archiveView.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
             if (isMainFrame && code !== -3 && !quitting) setState('error', `Unable to load ${url}: ${description}. Try restarting ArchiveBox.`)
