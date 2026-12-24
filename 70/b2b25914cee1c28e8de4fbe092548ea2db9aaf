@@ -1,0 +1,24 @@
+scripts/test-release-version.js
+  s_5ec7e1aa914d69::t_479ef1934b2a4d 22-24,38-41
+  s_5ec7e1aa914d69::t_789c495285c768 26
+scripts/release-version.js
+  s_5ec7e1aa914d69::t_479ef1934b2a4d 15-16
+.github/workflows/ci.yml
+  s_5ec7e1aa914d69::t_479ef1934b2a4d 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "70b2b25914cee1c28e8de4fbe092548ea2db9aaf",
+  "prompts": {},
+  "sessions": {
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
