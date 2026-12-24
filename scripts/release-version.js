@@ -12,7 +12,8 @@ const releaseVersion = () => {
         const tags = git('tag', '--merged', 'HEAD', '--list', 'v*').split('\n').filter(tag => /^v\d+\.\d+\.\d+$/.test(tag))
         const tag = tags.sort((a, b) => b.slice(1).localeCompare(a.slice(1), undefined, { numeric: true }))[0]
         assert.ok(tag, 'Server compatibility captures require an existing desktop app release')
-        const marketingFile = file => file === 'README.md' || file === '.github/workflows/pages.yml' || file.startsWith('docs/') || file.startsWith('.github/pages/')
+        // Keep this in sync with ci.yml. Only Pages runs build-site.js.
+        const marketingFile = file => file === 'README.md' || file === '.github/workflows/pages.yml' || file === 'scripts/build-site.js' || file.startsWith('docs/') || file.startsWith('.github/pages/')
         assert.ok(git('diff', '--name-only', tag, 'HEAD').split('\n').filter(Boolean).every(marketingFile), 'Unreleased desktop app changes require the normal push release before server compatibility capture')
         return tag.slice(1)
     }

@@ -9,6 +9,7 @@ on:
     paths-ignore:
       - '.github/pages/**'
       - '.github/workflows/pages.yml'
+      - 'scripts/build-site.js'
       - 'docs/**'
       - 'README.md'
   pull_request:

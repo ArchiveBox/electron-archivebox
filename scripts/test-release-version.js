@@ -19,8 +19,11 @@ try {
     git('add', '.')
     git('commit', '-m', 'Release source')
     git('tag', 'v0.1.7')
+    writeFileSync(path.join(directory, 'scripts/build-site.js'), readFileSync(path.join(__dirname, 'build-site.js')))
+    git('add', 'scripts/build-site.js')
+    git('commit', '-m', 'Update the website builder after the app release')
     const run = event => execFileSync(process.execPath, ['scripts/release-version.js'], {
-        cwd: directory, encoding: 'utf8',
+        cwd: directory, encoding: 'utf8', stdio: 'pipe',
         env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_REF: 'refs/heads/main', GITHUB_RUN_NUMBER: '70', GITHUB_ENV: '' },
     })
     run('schedule')
@@ -32,6 +35,10 @@ try {
     assert.equal(provenance.dirty, false)
     assert.equal(provenance.versionStamp.version, '0.1.7')
     git('restore', 'package.json', 'package-lock.json')
+    writeFileSync(path.join(directory, 'main.js'), readFileSync(path.join(__dirname, '../main.js')))
+    git('add', 'main.js')
+    git('commit', '-m', 'Change the desktop app')
+    assert.throws(() => run('schedule'), /Unreleased desktop app changes/)
     run('push')
     assert.equal(JSON.parse(readFileSync(path.join(directory, 'package.json'))).version, '0.1.20', 'Normal push release numbering must stay unchanged')
     console.log('Scheduled capture identity and push release numbering verified with real git history.')
