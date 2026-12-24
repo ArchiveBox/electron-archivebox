@@ -85,7 +85,6 @@ async function main() {
     await fs.writeFile(path.join(output, '.nojekyll'), '')
     await fs.writeFile(path.join(output, 'CNAME'), new URL(canonical).hostname + '\n')
     await fs.writeFile(path.join(output, 'build.json'), JSON.stringify({ revision, generatedAt: new Date().toISOString(), captures: manifests.map(({ platform, commit }) => ({ platform, commit })), screenshots: screenshots.length }, null, 2) + '\n')
-    execFileSync('uv', ['run', '--no-project', 'python', path.join(root, '.github/pages/site.py'), 'render', output, '--baseurl', base], { cwd: root, stdio: 'inherit' });
     const languages = []
     for (const language of ['es', 'fr', 'zh', 'ru', 'ar']) {
         try { if ((await fs.stat(path.join(root, 'docs', language, 'index.html'))).isFile()) languages.push(language) } catch {}
@@ -109,6 +108,7 @@ async function main() {
     const sitemapRoutes = ['', ...languages.map(language => `${language}/`), 'screenshots/']
     await fs.writeFile(path.join(output, 'robots.txt'), 'User-agent: *\nAllow: /\n\nSitemap: https://electron.archivebox.io/sitemap.xml\n')
     await fs.writeFile(path.join(output, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${sitemapRoutes.map(route => `<url><loc>${canonical}${route}</loc></url>`).join('')}</urlset>\n`)
+    execFileSync('uv', ['run', '--no-project', 'python', path.join(root, '.github/pages/site.py'), 'render', output, '--baseurl', base], { cwd: root, stdio: 'inherit' });
     console.log(`Built ${output}: ${screenshots.length} real screenshots`)
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })
