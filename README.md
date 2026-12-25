@@ -26,7 +26,7 @@
 - 📥 **Save the pages you care about.** Add links individually or paste a list, choose what to capture, and let ArchiveBox do the archiving.
 - 🔎 **Find it again.** Search saved pages, organize them with tags, and browse your collection as a list or grid.
 - 🗂️ **Keep more than a bookmark.** Open saved snapshots and explore their captured pages, screenshots, and other output files.
-- 📊 **Follow archiving progress.** See current downloads and jobs in Activity.
+- 📊 **Follow archiving progress.** See current downloads and jobs in the live progress monitor.
 - 🖥️ **Keep your server close.** Start, stop, restart, and update ArchiveBox from Settings. Close the window and keep it running in the tray.
 - 🌐 **Use your archive across devices.** Keep access on this computer or enable access over your local network.
 
@@ -48,7 +48,7 @@ On a Mac, iPhone, or iPad? [ArchiveBox.app](https://app.archivebox.io/) is our r
 1. **Install and start Docker.** Use [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows or Mac, or Docker Desktop / Docker Engine on Linux. On Windows, use Linux containers.
 2. **Install ArchiveBox Desktop.** Download the installer for your platform above, install it, and open the app.
 3. **Create your administrator account.** Choose your username and password when prompted. The first launch downloads ArchiveBox and prepares your collection, which can take a few minutes.
-4. **Save your first link.** Sign in, choose **Add URLs**, paste a website address, and start archiving. Open **Activity** to follow its progress, then browse the saved page.
+4. **Save your first link.** Sign in, choose **Add URLs**, paste a website address, and start archiving. Follow the crawl in the live progress monitor, then browse the saved page.
 
 Keep Docker running while you use ArchiveBox. You need an internet connection to download ArchiveBox initially and to save new websites.
 
@@ -56,7 +56,7 @@ Keep Docker running while you use ArchiveBox. You need an internet connection to
 
 Use **Add URLs** to save one page or a whole list. Add tags such as `research`, `recipes`, or `read-later`, and choose the output formats you want to keep.
 
-Browse your collection to find a saved page, switch between list and grid views, or search for a title, URL, or text. Open a snapshot to revisit the archived page and inspect its saved files. Use **Activity** to see what is still being archived, and **Manage Users** to manage accounts.
+Browse your collection to find a saved page, switch between list and grid views, or search for a title, URL, or text. Open a snapshot to revisit the archived page and inspect its saved files. Use the live progress monitor to see what is still being archived, and **Manage Users** to manage accounts.
 
 Want to save pages directly from your browser? Connect the [ArchiveBox browser extension](https://extension.archivebox.io/) to your running server.
 

@@ -195,7 +195,6 @@ const createApplicationMenu = () => {
         { label: 'Archive', submenu: [
             { label: 'View Archive', click: () => void openWindow('/public/') },
             { label: 'Add URLs', click: () => void openWindow('/add/') },
-            { label: 'Activity', click: () => void openWindow('/admin/#progress-monitor') },
             { label: 'Manage Users', click: () => void openWindow('/admin/auth/user/') },
         ] },
         { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
@@ -326,7 +325,6 @@ const updateTray = () => {
         { label: 'Open ArchiveBox', click: () => void openWindow() },
         { label: 'Add URLs', click: () => void openWindow('/add/') },
         { label: 'Admin', click: () => void openWindow('/admin/') },
-        { label: 'Activity', click: () => void openWindow('/admin/#progress-monitor') },
         { label: 'Open in Browser', click: () => openExternal(network.baseURL || ORIGIN) },
         { label: 'Copy Server Address', click: () => clipboard.writeText(network.baseURL || ORIGIN) },
         { label: 'Settings', click: () => void openWindow('settings') },
