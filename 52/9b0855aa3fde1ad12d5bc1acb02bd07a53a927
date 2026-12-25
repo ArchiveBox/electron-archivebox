@@ -1,0 +1,21 @@
+README.md
+  s_e2d50333f2035e::t_36b6a7504efa20 29,51,59
+scripts/capture-screenshots.js
+  s_e2d50333f2035e::t_aad42bff705e8b 193-196,200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "529b0855aa3fde1ad12d5bc1acb02bd07a53a927",
+  "prompts": {},
+  "sessions": {
+    "s_e2d50333f2035e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2aa5f-a825-7901-ab03-c0c6e23a2677",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
