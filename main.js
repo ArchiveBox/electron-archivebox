@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto')
 const os = require('node:os')
 const path = require('node:path')
 const { createDockerClient } = require('./docker-client')
-const { connectionAddresses, serverOrigins, isArchiveBox, networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers } = require('./network')
+const { collectionID, connectionAddresses, serverOrigins, isArchiveBox, networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers } = require('./network')
 
 const DATA_DIR = process.env.ARCHIVEBOX_DATA_DIR || path.join(os.homedir(), 'archivebox')
 const configuredPort = Number(process.env.ARCHIVEBOX_PORT || 5797)
@@ -176,7 +176,7 @@ const layoutArchiveView = () => {
 }
 const navigateArchive = route => {
     if (typeof route !== 'string' || !route.startsWith('/') || route.startsWith('//')) return
-    if (remoteView) {
+    if (state.server) {
         void useServer(state.server, route).catch(showServerError)
         return
     }
@@ -198,18 +198,18 @@ const navigateArchive = route => {
     }
     void archiveView.webContents.loadURL(location.href).catch(error => console.error(error.message))
 }
-// A scanned address is a routing hint, not proof of identity. A different
-// address set must not inherit cookies just because one address overlaps.
-const serverRecord = values => {
+// Keep a stable record ID when adding an address. Each origin still gets
+// a distinct Chromium session, including when two origins share a hostname.
+const serverRecord = (values, savedID) => {
     const origins = serverOrigins(values)
-    const id = createHash('sha256').update(JSON.stringify([...origins].sort())).digest('hex')
+    const id = savedID || createHash('sha256').update(JSON.stringify([...origins].sort())).digest('hex')
     const label = origins.reduce((best, current) => current.length < best.length ? current : best)
     return { id, label, origins }
 }
 const partition = (server, origin) => 'persist:archivebox-' + createHash('sha256').update(server.id + origin).digest('hex')
 const saveServers = async () => {
     const filename = serversFile()
-    await fs.writeFile(filename + '.tmp', JSON.stringify(state.servers.map(server => server.origins)) + '\n')
+    await fs.writeFile(filename + '.tmp', JSON.stringify(state.servers.map(({ id, origins }) => ({ id, origins }))) + '\n')
     await fs.rename(filename + '.tmp', filename)
 }
 const closeRemote = () => {
@@ -285,6 +285,9 @@ const addressAction = async action => {
     if (action === 'copy-address') clipboard.writeText(origin)
     else openExternal(origin)
 }
+const clearSessions = async record => {
+    for (const origin of record.origins) await session.fromPartition(partition(record, origin)).clearData()
+}
 const selectServer = async (id, forget = false) => {
     if (forget) {
         const record = state.servers.find(server => server.id === id)
@@ -292,17 +295,33 @@ const selectServer = async (id, forget = false) => {
         if (id === state.server) closeRemote()
         state.servers = state.servers.filter(server => server !== record)
         await saveServers()
-        for (const origin of record.origins) await session.fromPartition(partition(record, origin)).clearData()
+        await clearSessions(record)
         return state
     }
     if (!id || state.servers.some(server => server.id === id)) return useServer(id)
     const origins = discovered.includes(id + '/') ? [id] : connectionAddresses(id)
-    const record = serverRecord(origins)
-    if (!state.servers.some(server => server.id === record.id)) {
-        state.servers = [...state.servers, record]
-        await saveServers()
-        mainWindow.webContents.send('service-state', state)
+    const matches = state.servers.filter(server => origins.some(origin => server.origins.includes(origin)))
+    const known = matches.find(server => origins.every(origin => server.origins.includes(origin)))
+    if (known) return useServer(known.id)
+
+    // A rescan may replace a LAN address, or link two individually discovered
+    // addresses. Check each new origin against a live address of each saved
+    // server before attaching it. Never carry cookies to the new origin.
+    const active = matches.find(server => server.id === state.server) || matches[0]
+    const previous = matches.flatMap(server => server.origins)
+    const added = origins.filter(origin => !previous.includes(origin))
+    if (active) {
+        const ids = await Promise.all([
+            ...matches.map(server => Promise.any(server.origins.map(collectionID))),
+            ...added.map(collectionID),
+        ])
+        if (new Set(ids).size !== 1) throw new Error('The addresses belong to different ArchiveBox collections.')
     }
+    const record = serverRecord([...new Set([...previous, ...added])], active?.id)
+    state.servers = [...state.servers.filter(server => !matches.includes(server)), record]
+    await saveServers()
+    mainWindow.webContents.send('service-state', state)
+    for (const server of matches) if (server !== active) await clearSessions(server)
     return useServer(record.id)
 }
 const openWindow = async route => {
@@ -329,12 +348,14 @@ const openWindow = async route => {
     mainWindow.on('closed', () => {
         archiveView?.webContents.close()
         remoteView?.webContents.close()
+        // Closing the window keeps the desktop app in the tray. Menu and
+        // tray actions must still address the server selected by the user.
         remoteView = null
-        remoteOrigin = state.server = ''
         archiveView = null
         mainWindow = null
     })
     await mainWindow.loadURL(`${shellOrigin}/index.html?route=${encodeURIComponent(route || '/public/')}`)
+    if (state.server) navigateArchive(route && route !== 'settings' ? route : '/public/')
 }
 const createApplicationMenu = () => {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -649,7 +670,11 @@ const bootstrap = async () => {
     if (await exists(serversFile())) {
         const addresses = JSON.parse(await fs.readFile(serversFile(), 'utf8'))
         for (const entry of addresses) {
-            try { state.servers.push(serverRecord(Array.isArray(entry) ? entry : [entry])) }
+            try {
+                // Older versions stored either one URL or an array of URLs.
+                const origins = typeof entry === 'string' ? [entry] : entry.origins || entry
+                state.servers.push(serverRecord(origins, entry.id))
+            }
             catch { console.warn('Ignored an invalid saved server.') }
         }
     }

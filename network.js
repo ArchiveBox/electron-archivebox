@@ -95,6 +95,22 @@ const isArchiveBox = async url => {
     } catch { return false }
 }
 
+// ArchiveBox scopes the CSRF cookie name to a collection. Compare that
+// suffix only on edits to saved address sets. The value stays out of the
+// browser session, and a redirect cannot vouch for a different origin.
+const collectionID = async origin => {
+    const response = await fetch(origin + '/admin/login/', {
+        method: 'HEAD', redirect: 'error', credentials: 'omit', signal: globalThis.AbortSignal.timeout(4000),
+    })
+    if (response.ok) {
+        for (const cookie of response.headers.getSetCookie()) {
+            const id = /^archivebox_csrftoken_([a-f0-9]{8})=/.exec(cookie)?.[1]
+            if (id) return id
+        }
+    }
+    throw new Error('Could not identify the ArchiveBox collection.')
+}
+
 const serverOrigins = values => {
     if (!values.length || values.length > 32) throw new Error('Invalid ArchiveBox addresses.')
     return [...new Set(values.map(value => {
@@ -214,4 +230,4 @@ const findServers = async (input, network) => {
     return found.filter(Boolean)
 }
 
-module.exports = { connectionQR, serverOrigins, connectionAddresses, isArchiveBox, networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers, tailscaleClient }
+module.exports = { collectionID, connectionQR, serverOrigins, connectionAddresses, isArchiveBox, networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers, tailscaleClient }
