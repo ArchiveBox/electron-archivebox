@@ -13,7 +13,7 @@ let PORT = Number.isInteger(configuredPort) && configuredPort > 0 && configuredP
 const IMAGE = process.env.ARCHIVEBOX_IMAGE || 'archivebox/archivebox:latest'
 let ORIGIN = `http://127.0.0.1:${PORT}`
 const CONTAINER_PORT = 5797
-let network = { tailnet: true, lan: true, wan: false, custom: '', port: PORT, baseURL: '' }
+let network = { any: false, tailnet: true, lan: true, wan: false, custom: '', port: PORT, baseURL: '' }
 let activeBindings = []
 const SETUP_MARKER = `${DATA_DIR}.desktop-setup-pending`
 const SHELL_FILES = {
@@ -66,7 +66,7 @@ const validateNetwork = value => {
         if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) throw new Error('The base URL must be an HTTP or HTTPS origin without credentials, a path, query, or fragment.')
         baseURL = parsed.origin
     }
-    return { tailnet: value.tailnet, lan: value.lan, wan: value.wan, custom, port, baseURL }
+    return { any: value.any === true, tailnet: value.tailnet, lan: value.lan, wan: value.wan, custom, port, baseURL }
 }
 const setNetwork = next => {
     network = next
@@ -302,16 +302,19 @@ const startDocker = async (credentials, update = false) => {
         await stopContainer()
         setState('starting', 'Starting the local ArchiveBox server…')
         const info = await networkInfo()
-        const selected = bindings(network, info)
+        // Only an explicit Any selection should follow new interfaces. Keep
+        // Bonjour and QR addresses restricted to the sharing networks.
+        const selected = bindings(network.any ? { ...network, lan: true, tailnet: true, wan: false } : network, info)
+        const hosts = network.any ? ['0.0.0.0', '::'] : selected.map(item => item.address)
         if (!selected.some(item => item.address === '127.0.0.1')) throw new Error('The local loopback interface is unavailable.')
-        const trusted = new Set(selected.map(({ address }) => new URL(serverURL(address, PORT)).origin))
+        const trusted = new Set((network.any ? info.addresses : selected).filter(item => !item.scopeid).map(({ address }) => new URL(serverURL(address, PORT)).origin))
         if (network.baseURL) trusted.add(network.baseURL)
         container = await callDocker(docker, 'createContainer', {
             Image: IMAGE, Cmd: ['archivebox', 'server', `0.0.0.0:${CONTAINER_PORT}`],
             Env: [`BASE_URL=${network.baseURL}`, `CSRF_TRUSTED_ORIGINS=${[...trusted].join(',')}`, 'SERVER_SECURITY_MODE=safe-onedomain-nojsreplay'],
             HostConfig: {
                 Binds: [`${DATA_DIR}:/data`],
-                PortBindings: { [`${CONTAINER_PORT}/tcp`]: selected.map(({ address }) => ({ HostIp: address, HostPort: String(PORT) })) },
+                PortBindings: { [`${CONTAINER_PORT}/tcp`]: hosts.map(HostIp => ({ HostIp, HostPort: String(PORT) })) },
             },
             ExposedPorts: { [`${CONTAINER_PORT}/tcp`]: {} },
             name: process.env.ARCHIVEBOX_CONTAINER_NAME || `archivebox-desktop-${process.pid}`,
@@ -391,7 +394,7 @@ ipcMain.handle('service-action', async (event, action, credentials) => {
         const previous = network
         applyingNetwork = true
         try {
-            if (next.custom) {
+            if (!next.any && next.custom) {
                 const { addresses } = await networkInfo()
                 if (parseAddresses(next.custom).some(ip => !addresses.some(item => item.address === ip))) throw new Error('Choose addresses assigned to this computer.')
             }

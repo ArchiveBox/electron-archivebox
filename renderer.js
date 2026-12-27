@@ -10,12 +10,15 @@ const normalizeRoute = value => value?.startsWith('/') && !value.startsWith('//'
 let interfaces
 const updateOptions = () => {
     const address = element('network-bind-address')
-    address.required = element('network-custom').checked
+    const disabled = element('network-any').checked || networkSaving || busyPhases.includes(state.phase)
+    element('network-custom').disabled = disabled
+    address.disabled = disabled
+    address.required = element('network-custom').checked && !element('network-any').checked
     address.hidden = !address.required
     for (const key of ['tailnet', 'lan', 'wan']) {
         const input = element('network-' + key)
         const available = key === 'tailnet' ? !!interfaces?.tailnet : !!interfaces?.[key].length
-        input.disabled = !available || networkSaving || busyPhases.includes(state.phase)
+        input.disabled = !available || disabled
         if (key !== 'tailnet') input.parentElement.hidden = !available
     }
 }
@@ -81,7 +84,7 @@ const renderState = next => {
     element('settings-image').textContent = state.image
     const networkKey = JSON.stringify(state.network)
     if (state.network && networkKey !== renderedNetwork) {
-        for (const key of ['tailnet', 'lan', 'wan', 'custom']) element('network-' + key).checked = !!state.network[key]
+        for (const key of ['any', 'tailnet', 'lan', 'wan', 'custom']) element('network-' + key).checked = !!state.network[key]
         element('network-bind-address').value = state.network.custom
         element('network-port').value = state.network.port
         element('network-base-url').value = state.network.baseURL
@@ -154,6 +157,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         } catch { results.textContent = 'Enter a server name or address.' }
         finally { element('network-find').disabled = false }
     })
+    element('network-any').addEventListener('change', updateOptions)
     element('network-custom').addEventListener('change', () => {
         updateOptions()
         if (element('network-custom').checked) element('network-bind-address').focus()
@@ -162,6 +166,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     element('network-form').addEventListener('submit', async event => {
         event.preventDefault()
         const settings = {
+            any: element('network-any').checked,
             tailnet: element('network-tailnet').checked,
             lan: element('network-lan').checked,
             wan: element('network-wan').checked,

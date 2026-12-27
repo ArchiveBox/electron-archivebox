@@ -156,6 +156,13 @@ const captureRealScreens = async ({ dataDir, userDataDir, port, containerName })
         // isolated CI runner explicitly exercises network sharing below.
         await page.locator('#setup-network-settings').click()
         await page.locator('#network-tailnet:enabled, #tailscale-guide:visible').first().waitFor()
+        const any = page.locator('#network-any')
+        assert.equal(await any.isChecked(), false)
+        await any.check()
+        for (const key of ['tailnet', 'lan', 'wan', 'custom']) {
+            assert.ok(await page.locator('#network-' + key).isDisabled())
+        }
+        await any.uncheck()
         for (const key of ['tailnet', 'lan']) {
             const box = page.locator('#network-' + key)
             assert.ok(await box.isChecked(), key + ' defaults on')
@@ -336,7 +343,7 @@ const captureRealScreens = async ({ dataDir, userDataDir, port, containerName })
             assert.ok([200, 301, 302].includes(response.status), `The real ArchiveBox service responds on configured port ${configuration.port}`)
             await page.locator('#network-form').scrollIntoViewIfNeeded()
         }
-        const local = { tailnet: false, lan: false, wan: false, custom: '', port, baseURL: '' }
+        const local = { any: false, tailnet: false, lan: false, wan: false, custom: '', port, baseURL: '' }
         const customPort = port === 5798 ? 5799 : 5798
         await configureNetwork({ ...local, custom: '127.0.0.1', port: customPort, baseURL: `http://localhost:${customPort}` })
         await capture(page, 'network-settings', 'Network settings', `Settings applies a custom loopback interface, port ${customPort} and base URL to the real Docker service.`, ['Network settings submitted through the visible form', 'Persistent profile configuration verified', 'Running Docker port binding and BASE_URL verified'])
