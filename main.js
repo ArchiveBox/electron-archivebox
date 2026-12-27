@@ -2,9 +2,10 @@ const { app, BrowserWindow, WebContentsView, ipcMain, Menu, shell, Tray, nativeI
 const fs = require('node:fs/promises')
 const http = require('node:http')
 const os = require('node:os')
-const { isIP } = require('node:net')
 const path = require('node:path')
 const { createDockerClient } = require('./docker-client')
+
+const { networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers } = require('./network')
 
 const DATA_DIR = process.env.ARCHIVEBOX_DATA_DIR || path.join(os.homedir(), 'archivebox')
 const configuredPort = Number(process.env.ARCHIVEBOX_PORT || 5797)
@@ -12,7 +13,8 @@ let PORT = Number.isInteger(configuredPort) && configuredPort > 0 && configuredP
 const IMAGE = process.env.ARCHIVEBOX_IMAGE || 'archivebox/archivebox:latest'
 let ORIGIN = `http://127.0.0.1:${PORT}`
 const CONTAINER_PORT = 5797
-let network = { scope: 'localhost', bindAddress: '127.0.0.1', port: PORT, baseURL: '' }
+let network = { tailnet: true, lan: true, wan: false, custom: '', port: PORT, baseURL: '' }
+let activeBindings = []
 const SETUP_MARKER = `${DATA_DIR}.desktop-setup-pending`
 const SHELL_FILES = {
     '/': ['text/html', 'index.html'],
@@ -35,6 +37,7 @@ let busy = false
 let setupNeeded = false
 let state = { phase: 'starting', message: 'Opening ArchiveBox…', dataDir: DATA_DIR, origin: ORIGIN, image: IMAGE, network }
 let applyingNetwork = false
+let withdraw
 
 const callDocker = (object, method, ...args) => new Promise((resolve, reject) => {
     object[method](...args, (error, result) => error ? reject(error) : resolve(result))
@@ -46,11 +49,16 @@ const exists = async filename => {
     }
 }
 const validateNetwork = value => {
-    if (!value || !['localhost', 'lan', 'custom'].includes(value.scope)) throw new Error('Choose a network access option.')
+    // Existing desktop profiles stored one scope. Preserve local-only profiles
+    // and convert the former wildcard into the detected LAN addresses.
+    if (value?.scope === 'custom' && ['0.0.0.0', '::'].includes(value.bindAddress)) value = { ...value, scope: 'lan' }
+    if (value && ['localhost', 'lan', 'custom'].includes(value.scope)) {
+        value = { ...value, tailnet: false, lan: value.scope === 'lan', wan: false, custom: value.scope === 'custom' ? value.bindAddress : '' }
+    }
+    if (!value || !['tailnet', 'lan', 'wan'].every(key => typeof value[key] === 'boolean') || typeof value.custom !== 'string') throw new Error('Choose the networks to share with.')
     const port = Number(value.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Choose a port between 1 and 65535.')
-    const bindAddress = value.scope === 'localhost' ? '127.0.0.1' : value.scope === 'lan' ? '0.0.0.0' : String(value.bindAddress || '').trim()
-    if (!isIP(bindAddress)) throw new Error('Enter a valid IPv4 or IPv6 interface address.')
+    const custom = value.custom ? parseAddresses(value.custom).join(', ') : ''
     let baseURL = String(value.baseURL || '').trim()
     if (baseURL) {
         let parsed
@@ -58,7 +66,7 @@ const validateNetwork = value => {
         if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) throw new Error('The base URL must be an HTTP or HTTPS origin without credentials, a path, query, or fragment.')
         baseURL = parsed.origin
     }
-    return { scope: value.scope, bindAddress, port, baseURL }
+    return { tailnet: value.tailnet, lan: value.lan, wan: value.wan, custom, port, baseURL }
 }
 const setNetwork = next => {
     network = next
@@ -73,6 +81,11 @@ const saveNetwork = async () => {
     await fs.rename(filename + '.tmp', filename)
 }
 const setState = (phase, message) => {
+    if (phase !== 'running') {
+        withdraw?.()
+        withdraw = undefined
+        activeBindings = []
+    }
     if (state.phase !== phase) console.info(`[service] ${state.phase} → ${phase}: ${message}`)
     state = { ...state, phase, message, setupNeeded }
     layoutArchiveView()
@@ -288,18 +301,26 @@ const startDocker = async (credentials, update = false) => {
         if (quitting) return state
         await stopContainer()
         setState('starting', 'Starting the local ArchiveBox server…')
+        const info = await networkInfo()
+        const selected = bindings(network, info)
+        if (!selected.some(item => item.address === '127.0.0.1')) throw new Error('The local loopback interface is unavailable.')
+        const trusted = new Set(selected.map(({ address }) => new URL(serverURL(address, PORT)).origin))
+        if (network.baseURL) trusted.add(network.baseURL)
         container = await callDocker(docker, 'createContainer', {
             Image: IMAGE, Cmd: ['archivebox', 'server', `0.0.0.0:${CONTAINER_PORT}`],
-            Env: [`BASE_URL=${network.baseURL}`, `CSRF_TRUSTED_ORIGINS=${[ORIGIN, network.baseURL].filter(Boolean).join(',')}`, 'SERVER_SECURITY_MODE=safe-onedomain-nojsreplay'],
+            Env: [`BASE_URL=${network.baseURL}`, `CSRF_TRUSTED_ORIGINS=${[...trusted].join(',')}`, 'SERVER_SECURITY_MODE=safe-onedomain-nojsreplay'],
             HostConfig: {
                 Binds: [`${DATA_DIR}:/data`],
-                PortBindings: { [`${CONTAINER_PORT}/tcp`]: [...new Set(network.scope === 'custom' && network.bindAddress !== '0.0.0.0' ? ['127.0.0.1', network.bindAddress] : [network.bindAddress])].map(HostIp => ({ HostIp, HostPort: String(PORT) })) },
+                PortBindings: { [`${CONTAINER_PORT}/tcp`]: selected.map(({ address }) => ({ HostIp: address, HostPort: String(PORT) })) },
             },
             ExposedPorts: { [`${CONTAINER_PORT}/tcp`]: {} },
             name: process.env.ARCHIVEBOX_CONTAINER_NAME || `archivebox-desktop-${process.pid}`,
         })
         await callDocker(container, 'start')
         await waitForService()
+        activeBindings = selected
+        const announced = selected.filter(item => !item.internal && !info.wan.includes(item)).map(item => advertise(item, PORT))
+        withdraw = () => announced.forEach(stop => stop())
         setState('running', 'Connected • Local ArchiveBox')
         monitorContainer(container)
     } catch (error) {
@@ -352,12 +373,28 @@ ipcMain.handle('service-state', event => {
 })
 ipcMain.handle('service-action', async (event, action, credentials) => {
     if (!trustedSender(event)) throw new Error('Untrusted window')
+    if (action === 'network-info') {
+        const info = await networkInfo()
+        const active = state.phase === 'running' ? await pairing(activeBindings, PORT) : undefined
+        return { ...info, active }
+    }
+    if (action === 'find-servers') return findServers(credentials.trim(), network)
+    if (action === 'copy-network-address') {
+        const active = await pairing(activeBindings, PORT)
+        if (state.phase !== 'running' || !active || credentials !== active.url) throw new Error('Check the current server address.')
+        clipboard.writeText(credentials)
+        return
+    }
     if ((busy || applyingNetwork) && ['start', 'restart', 'update', 'stop', 'save-network'].includes(action)) throw new Error('Wait for the current service operation to finish.')
     if (action === 'save-network') {
         const next = validateNetwork(credentials)
         const previous = network
         applyingNetwork = true
         try {
+            if (next.custom) {
+                const { addresses } = await networkInfo()
+                if (parseAddresses(next.custom).some(ip => !addresses.some(item => item.address === ip))) throw new Error('Choose addresses assigned to this computer.')
+            }
             setNetwork(next)
             if (!setupNeeded) {
                 await startDocker()
@@ -367,6 +404,7 @@ ipcMain.handle('service-action', async (event, action, credentials) => {
             if (setupNeeded) setState('setup', 'Network settings saved. Create your administrator account to continue.')
             return state
         } catch (error) {
+            if (network === previous) throw error
             setNetwork(previous)
             if (!setupNeeded) await startDocker()
             else setState('setup', 'Create your local ArchiveBox administrator account.')
@@ -427,6 +465,7 @@ const bootstrap = async () => {
             console.info('[shutdown] Waiting for the current service operation…')
             while (busy || applyingNetwork) await new Promise(resolve => setTimeout(resolve, 100))
             console.info('[shutdown] Stopping the ArchiveBox container…')
+            withdraw?.()
             await stopContainer()
             console.info('[shutdown] Closing desktop HTTP connections…')
             if (shellServer) await new Promise(resolve => {

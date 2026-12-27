@@ -152,6 +152,18 @@ const captureRealScreens = async ({ dataDir, userDataDir, port, containerName })
     try {
         await page.locator('#setup-form').waitFor()
         await capture(page, 'setup', 'First-run setup', 'The ordinary desktop app opens a fresh collection and asks for its administrator account.', ['New empty data directory', 'Visible administrator setup form'])
+        // The gallery uses a known password. Keep it on loopback unless an
+        // isolated CI runner explicitly exercises network sharing below.
+        await page.locator('#setup-network-settings').click()
+        await page.locator('#network-tailnet:enabled, #tailscale-guide:visible').first().waitFor()
+        for (const key of ['tailnet', 'lan']) {
+            const box = page.locator('#network-' + key)
+            assert.ok(await box.isChecked(), key + ' defaults on')
+            if (await box.isEnabled()) await box.uncheck()
+        }
+        await page.locator('#network-save').click()
+        await page.locator('#network-status').filter({ hasText: 'Network settings saved.' }).waitFor()
+        await page.locator('#close-settings').click()
         await page.locator('#setup-username').fill(USERNAME)
         await page.locator('#setup-password').fill(PASSWORD)
         await page.locator('#setup-email').fill(EMAIL)
@@ -291,8 +303,14 @@ const captureRealScreens = async ({ dataDir, userDataDir, port, containerName })
         await page.locator('#settings-panel .service-actions').scrollIntoViewIfNeeded()
         await capture(page, 'settings', 'Desktop settings', 'The shipped settings panel shows the actual local collection and service controls.', ['Settings opened using toolbar', 'Live service controls visible'])
         const configureNetwork = async configuration => {
-            await page.locator('#network-scope').selectOption(configuration.scope)
-            if (configuration.scope === 'custom') await page.locator('#network-bind-address').fill(configuration.bindAddress)
+            for (const key of ['tailnet', 'lan', 'wan']) {
+                const control = page.locator('#network-' + key)
+                if (await control.isEnabled()) await control.setChecked(configuration[key])
+                else configuration[key] = await control.isChecked()
+            }
+            await page.locator('#network-custom').setChecked(!!configuration.custom)
+            if (!await page.locator('#network-port').isVisible()) await page.locator('#network-advanced summary').click()
+            if (configuration.custom) await page.locator('#network-bind-address').fill(configuration.custom)
             await page.locator('#network-port').fill(String(configuration.port))
             await page.locator('#network-base-url').fill(configuration.baseURL)
             await page.locator('#network-save').click()
@@ -301,21 +319,33 @@ const captureRealScreens = async ({ dataDir, userDataDir, port, containerName })
             assert.deepEqual(JSON.parse(await fs.readFile(path.join(userDataDir, 'network.json'), 'utf8')), configuration, 'The UI saves the selected network configuration')
             const actual = await callDocker(docker.getContainer(containerName), 'inspect')
             assert.equal(actual.State.Running, true)
-            assert.deepEqual(actual.HostConfig.PortBindings['5797/tcp'], [{ HostIp: configuration.bindAddress, HostPort: String(configuration.port) }], 'Docker publishes the interface and port selected in Settings')
+            const expected = new Set(['127.0.0.1'])
+            if (configuration.custom) for (const ip of configuration.custom.split(', ')) expected.add(ip)
+            if (configuration.lan && await page.locator('#network-lan').isEnabled()) {
+                const lan = await page.locator('#network-lan').getAttribute('title')
+                assert.ok(lan)
+                for (const ip of lan.split(', ')) expected.add(ip)
+            }
+            const addresses = [...expected].map(HostIp => ({ HostIp, HostPort: String(configuration.port) }))
+            assert.deepEqual(actual.HostConfig.PortBindings['5797/tcp'], addresses, 'Docker publishes only the selected interfaces and port')
             assert.ok(actual.Config.Env.includes(`BASE_URL=${configuration.baseURL}`), 'Docker receives the selected base URL')
-            assert.ok(actual.Config.Env.includes(`CSRF_TRUSTED_ORIGINS=${[`http://127.0.0.1:${configuration.port}`, configuration.baseURL].filter(Boolean).join(',')}`), 'Docker receives the actual local and configured trusted origins')
+            const trusted = [...expected].map(ip => `http://${ip}:${configuration.port}`)
+            if (configuration.baseURL) trusted.push(configuration.baseURL)
+            assert.ok(actual.Config.Env.includes(`CSRF_TRUSTED_ORIGINS=${trusted.join(',')}`), 'Docker receives the actual local and configured trusted origins')
             const response = await fetch(`http://127.0.0.1:${configuration.port}/public/`, { redirect: 'manual' })
             assert.ok([200, 301, 302].includes(response.status), `The real ArchiveBox service responds on configured port ${configuration.port}`)
             await page.locator('#network-form').scrollIntoViewIfNeeded()
         }
+        const local = { tailnet: false, lan: false, wan: false, custom: '', port, baseURL: '' }
         const customPort = port === 5798 ? 5799 : 5798
-        await configureNetwork({ scope: 'custom', bindAddress: '127.0.0.1', port: customPort, baseURL: `http://localhost:${customPort}` })
+        await configureNetwork({ ...local, custom: '127.0.0.1', port: customPort, baseURL: `http://localhost:${customPort}` })
         await capture(page, 'network-settings', 'Network settings', `Settings applies a custom loopback interface, port ${customPort} and base URL to the real Docker service.`, ['Network settings submitted through the visible form', 'Persistent profile configuration verified', 'Running Docker port binding and BASE_URL verified'])
         if (CAPTURE_LAN) {
-            await configureNetwork({ scope: 'lan', bindAddress: '0.0.0.0', port, baseURL: '' })
-            await capture(page, 'network-lan', 'LAN access', `The isolated Linux CI app is running with LAN access enabled on port ${port}.`, ['LAN selected through the visible form', 'Running Docker binds 0.0.0.0', 'Automatic base URL retained'])
+            await page.locator('#network-lan').waitFor()
+            await configureNetwork({ ...local, lan: true })
+            await capture(page, 'network-lan', 'LAN access', `The isolated Linux CI app is running with LAN access enabled on port ${port}.`, ['LAN selected through the visible form', 'Docker publishes the selected LAN addresses', 'Automatic base URL retained'])
         }
-        await configureNetwork({ scope: 'localhost', bindAddress: '127.0.0.1', port, baseURL: '' })
+        await configureNetwork({ ...local })
         await page.locator('#stop-service').click()
         await page.locator('#close-settings').click()
         await page.locator('#service-panel[data-state="stopped"]').waitFor()

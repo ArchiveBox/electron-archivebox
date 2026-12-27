@@ -38,12 +38,18 @@
   },
   "dependencies": {
     "dockerode": "^5.0.1",
-    "electron-squirrel-startup": "^1.0.1"
+    "electron-squirrel-startup": "^1.0.1",
+    "multicast-dns": "^7.2.5",
+    "qrcode": "^1.5.4"
   },
   "config": {
     "forge": {
       "packagerConfig": {
         "asar": true,
+        "extendInfo": {
+          "NSLocalNetworkUsageDescription": "Find ArchiveBox servers and share this server with devices on your local network.",
+          "NSBonjourServices": ["_archivebox._tcp"]
+        },
         "ignore": [
           "^/artifacts($|/)",
           "^/docs($|/)",

@@ -66,15 +66,43 @@
           <p>Your archive is stored on this computer. Docker runs the ArchiveBox service in the background.</p>
           <form id="network-form" class="network-form">
             <h2>Network access</h2>
-            <div class="network-grid">
-              <label>Listen on<select id="network-scope"><option value="localhost">This computer only (127.0.0.1)</option><option value="lan">All interfaces / LAN (0.0.0.0)</option><option value="custom">A specific interface</option></select></label>
-              <label>Port<input id="network-port" type="number" min="1" max="65535" required value="5797"></label>
-              <label id="network-bind-label" hidden>Interface IP address<input id="network-bind-address" type="text" placeholder="192.168.1.10"></label>
-              <label class="network-base-label">Base URL (optional)<input id="network-base-url" type="url" placeholder="Automatic — use each request’s address"></label>
+            <div id="network-options" class="network-row" role="group" aria-label="Share with">
+              <label><input type="checkbox" id="network-tailnet" disabled>Tailnet</label>
+              <a id="tailscale-guide" class="toolbar-button" target="_blank" rel="noreferrer" hidden>Tailscale setup ↗</a>
+              <label hidden><input type="checkbox" id="network-lan">LAN</label>
+              <label hidden><input type="checkbox" id="network-wan">WAN</label>
+              <label><input type="checkbox" id="network-custom">Custom</label>
+              <input id="network-bind-address" type="text" aria-label="Comma-separated IPv4 or IPv6 addresses" placeholder="192.168.1.10, fd00::1" hidden>
             </div>
-            <p class="hint">Local access stays available. All interfaces exposes your archive to devices that can reach this computer. A base URL sets the address used in links; HTTPS requires your own reverse proxy.</p>
+            <details id="network-advanced">
+              <summary>Advanced</summary>
+              <div class="network-grid">
+                <label>Port<input id="network-port" type="number" min="1" max="65535" required value="5797"></label>
+                <label class="network-base-label">Base URL (optional)<input id="network-base-url" type="url" placeholder="Automatic — use each request’s address"></label>
+              </div>
+            </details>
             <button id="network-save" class="primary-button" type="submit">Apply &amp; restart</button>
             <span id="network-status" role="status"></span>
+            <div id="network-pairing" class="network-row" hidden>
+              <code id="network-address"></code>
+              <button id="network-copy" class="toolbar-button" type="button">Copy address</button>
+              <button id="network-qr" class="toolbar-button" type="button">Show QR code</button>
+            </div>
+          </form>
+          <dialog id="guest-qr" aria-labelledby="qr-title">
+            <h2 id="qr-title">Guest QR code</h2>
+            <img id="guest-image" width="208" height="208" alt="ArchiveBox server address">
+            <code id="guest-address"></code>
+            <p>Scan with your phone’s camera to connect in ArchiveBox.</p>
+            <form method="dialog"><button class="primary-button">Done</button></form>
+          </dialog>
+          <form class="network-form" id="network-search">
+            <h2>Available servers</h2>
+            <div class="network-row">
+              <input id="network-host" aria-label="Server hostname or IP address" placeholder="Device name or server address (optional)">
+              <button class="toolbar-button" id="network-find">Find ArchiveBox servers</button>
+            </div>
+            <div id="network-results" role="status"></div>
           </form>
           <dl><dt>Service</dt><dd id="settings-status"></dd><dt>Archive folder</dt><dd id="settings-data"></dd><dt>Local address</dt><dd id="settings-origin"></dd><dt>Docker image</dt><dd id="settings-image"></dd></dl>
           <div class="service-actions">

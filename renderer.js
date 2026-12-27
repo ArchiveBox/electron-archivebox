@@ -3,9 +3,39 @@ let route = new URLSearchParams(window.location.search).get('route') || '/public
 let settingsOpen = route === 'settings'
 let networkSaving = false
 let renderedNetwork = ''
+let networkVersion = 0
 const element = id => document.getElementById(id)
 const busyPhases = ['connecting', 'pulling', 'starting', 'stopping']
 const normalizeRoute = value => value?.startsWith('/') && !value.startsWith('//') ? value : '/public/'
+let interfaces
+const updateOptions = () => {
+    const address = element('network-bind-address')
+    address.required = element('network-custom').checked
+    address.hidden = !address.required
+    for (const key of ['tailnet', 'lan', 'wan']) {
+        const input = element('network-' + key)
+        const available = key === 'tailnet' ? !!interfaces?.tailnet : !!interfaces?.[key].length
+        input.disabled = !available || networkSaving || busyPhases.includes(state.phase)
+        if (key !== 'tailnet') input.parentElement.hidden = !available
+    }
+}
+const refreshNetwork = async () => {
+    if (!settingsOpen) return
+    const version = ++networkVersion
+    const info = await window.archivebox.action('network-info')
+    if (version !== networkVersion || !settingsOpen) return
+    interfaces = info
+    element('tailscale-guide').hidden = !!info.tailnet
+    element('tailscale-guide').href = `https://tailscale.com/docs/install/${info.platform}`
+    element('network-tailnet').title = info.tailnet || ''
+    for (const key of ['lan', 'wan']) element('network-' + key).title = info[key].map(item => item.address).join(', ')
+    updateOptions()
+    element('network-pairing').hidden = !info.active
+    if (info.active) {
+        element('network-address').textContent = element('guest-address').textContent = info.active.url
+        element('guest-image').src = info.active.qr
+    } else element('guest-qr').close()
+}
 const setArchiveRoute = value => {
     if (value === 'settings') { settingsOpen = true; renderState(state); return }
     settingsOpen = false
@@ -18,6 +48,7 @@ const setArchiveRoute = value => {
 const renderState = next => {
     if (!next) return
     const wasRunning = state?.phase === 'running'
+    const openingSettings = settingsOpen && element('settings-panel').hidden
     state = next
     const running = state.phase === 'running'
     const busy = busyPhases.includes(state.phase)
@@ -25,6 +56,7 @@ const renderState = next => {
     element('service-panel').dataset.state = state.phase
     element('service-panel').hidden = running || settingsOpen
     element('settings-panel').hidden = !settingsOpen
+    if (openingSettings) element('settings-panel').scrollTop = 0
     window.archivebox.setArchiveVisible(running && !settingsOpen)
     element('service-message').textContent = state.message
     element('service-heading').textContent = ({ setup: 'Welcome to ArchiveBox', error: 'ArchiveBox needs your attention', stopped: 'ArchiveBox is stopped', connecting: 'Connecting to Docker', pulling: 'Downloading ArchiveBox', starting: 'Starting ArchiveBox', stopping: 'Stopping ArchiveBox' })[state.phase] || 'ArchiveBox'
@@ -49,15 +81,22 @@ const renderState = next => {
     element('settings-image').textContent = state.image
     const networkKey = JSON.stringify(state.network)
     if (state.network && networkKey !== renderedNetwork) {
-        element('network-scope').value = state.network.scope
-        element('network-bind-address').value = state.network.bindAddress
+        for (const key of ['tailnet', 'lan', 'wan', 'custom']) element('network-' + key).checked = !!state.network[key]
+        element('network-bind-address').value = state.network.custom
         element('network-port').value = state.network.port
         element('network-base-url').value = state.network.baseURL
-        element('network-bind-label').hidden = state.network.scope !== 'custom'
         renderedNetwork = networkKey
     }
     element('network-save').textContent = state.setupNeeded ? 'Save network settings' : 'Apply & restart'
     element('network-form').querySelectorAll('input, select, button').forEach(control => { control.disabled = busy || networkSaving })
+    updateOptions()
+    if ((wasRunning && !running) || !settingsOpen) {
+        networkVersion++
+        element('network-pairing').hidden = true
+        element('guest-qr').close()
+    }
+    if (openingSettings || (running && !wasRunning)) void refreshNetwork()
+    if (!running && wasRunning) element('network-results').replaceChildren()
     if (running && !wasRunning) {
         if (settingsOpen) window.archivebox.navigate(normalizeRoute(route))
         else setArchiveRoute(route)
@@ -84,17 +123,59 @@ window.addEventListener('DOMContentLoaded', async () => {
     element('settings-button').addEventListener('click', () => { settingsOpen = !settingsOpen; renderState(state) })
     element('close-settings').addEventListener('click', () => { settingsOpen = false; renderState(state) })
     element('setup-network-settings').addEventListener('click', () => { settingsOpen = true; renderState(state) })
-    element('network-scope').addEventListener('change', () => { element('network-bind-label').hidden = element('network-scope').value !== 'custom' })
+    window.addEventListener('focus', refreshNetwork)
+    element('network-qr').addEventListener('click', () => element('guest-qr').showModal())
+    element('network-copy').addEventListener('click', async event => {
+        const button = event.currentTarget
+        try { await window.archivebox.action('copy-network-address', element('network-address').textContent) }
+        catch {
+            element('network-status').textContent = 'Check the server address and try again.'
+            await refreshNetwork()
+            return
+        }
+        button.textContent = 'Address copied'
+        setTimeout(() => { button.textContent = 'Copy address' }, 1800)
+    })
+    element('network-search').addEventListener('submit', async event => {
+        event.preventDefault()
+        const results = element('network-results')
+        element('network-find').disabled = true
+        results.textContent = 'Looking for servers…'
+        try {
+            const found = await window.archivebox.action('find-servers', element('network-host').value)
+            results.textContent = found.length ? '' : 'No servers found. Enter a device name or the full server address.'
+            for (const url of found) {
+                const link = document.createElement('a')
+                link.textContent = link.href = url
+                link.target = '_blank'
+                link.rel = 'noreferrer'
+                results.append(link)
+            }
+        } catch { results.textContent = 'Enter a server name or address.' }
+        finally { element('network-find').disabled = false }
+    })
+    element('network-custom').addEventListener('change', () => {
+        updateOptions()
+        if (element('network-custom').checked) element('network-bind-address').focus()
+    })
+    element('network-advanced').addEventListener('invalid', () => { element('network-advanced').open = true }, true)
     element('network-form').addEventListener('submit', async event => {
         event.preventDefault()
-        const settings = { scope: element('network-scope').value, bindAddress: element('network-bind-address').value, port: Number(element('network-port').value), baseURL: element('network-base-url').value }
+        const settings = {
+            tailnet: element('network-tailnet').checked,
+            lan: element('network-lan').checked,
+            wan: element('network-wan').checked,
+            custom: element('network-custom').checked ? element('network-bind-address').value : '',
+            port: Number(element('network-port').value),
+            baseURL: element('network-base-url').value,
+        }
         networkSaving = true
         element('network-status').textContent = state.setupNeeded ? 'Saving network settings…' : 'Applying network settings and restarting…'
         renderState(state)
         try {
             const next = await window.archivebox.action('save-network', settings)
             renderState(next)
-            element('network-status').textContent = `Network settings saved. Listen address: ${next.network.bindAddress}:${next.network.port}.`
+            element('network-status').textContent = 'Network settings saved.'
         } catch (error) { element('network-status').textContent = error.message }
         finally { networkSaving = false; renderState(state) }
     })
