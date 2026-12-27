@@ -1,11 +1,11 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, Menu, shell, Tray, nativeImage, clipboard } = require('electron')
+const { app, session, BrowserWindow, WebContentsView, ipcMain, Menu, shell, Tray, nativeImage, clipboard } = require('electron')
 const fs = require('node:fs/promises')
 const http = require('node:http')
+const { createHash } = require('node:crypto')
 const os = require('node:os')
 const path = require('node:path')
 const { createDockerClient } = require('./docker-client')
-
-const { networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers } = require('./network')
+const { connectionAddresses, serverOrigins, isArchiveBox, networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers } = require('./network')
 
 const DATA_DIR = process.env.ARCHIVEBOX_DATA_DIR || path.join(os.homedir(), 'archivebox')
 const configuredPort = Number(process.env.ARCHIVEBOX_PORT || 5797)
@@ -20,12 +20,15 @@ const SETUP_MARKER = `${DATA_DIR}.desktop-setup-pending`
 const SHELL_FILES = {
     '/': ['text/html', 'index.html'],
     '/index.html': ['text/html', 'index.html'],
+    '/jsQR.js': ['text/javascript', 'node_modules/jsqr/dist/jsQR.js'],
     '/renderer.js': ['text/javascript', 'renderer.js'],
     '/styles.css': ['text/css', 'styles.css'],
     '/assets/icon.png': ['image/png', 'assets/icon.png'],
 }
 let mainWindow = null
 let archiveView = null
+let remoteView = null
+let remoteOrigin = ''
 let archiveVisible = true
 let archiveTop = 126
 let tray = null
@@ -36,9 +39,10 @@ let shellOrigin = null
 let quitting = false
 let busy = false
 let setupNeeded = false
-let state = { phase: 'starting', message: 'Opening ArchiveBox…', dataDir: DATA_DIR, origin: ORIGIN, image: IMAGE, network }
+let state = { phase: 'starting', message: 'Opening ArchiveBox…', dataDir: DATA_DIR, origin: ORIGIN, image: IMAGE, network, servers: [], server: '' }
 let applyingNetwork = false
 let withdraw
+let discovered = []
 
 const callDocker = (object, method, ...args) => new Promise((resolve, reject) => {
     object[method](...args, (error, result) => error ? reject(error) : resolve(result))
@@ -76,6 +80,7 @@ const setNetwork = next => {
     state = { ...state, network, origin: ORIGIN }
 }
 const networkFile = () => path.join(app.getPath('userData'), 'network.json')
+const serversFile = () => path.join(app.getPath('userData'), 'servers.json')
 const saveNetwork = async () => {
     const filename = networkFile()
     await fs.writeFile(filename + '.tmp', JSON.stringify(network, null, 2) + '\n')
@@ -99,10 +104,11 @@ const openExternal = url => {
         if (['https:', 'http:'].includes(new URL(url).protocol)) void shell.openExternal(url)
     } catch { /* Ignore invalid or privileged external URLs. */ }
 }
-const configureWindowSecurity = (window, isShell = false) => {
+const configureWindowSecurity = (window, isShell = false, remote = '') => {
     const allowed = url => {
         try {
             const target = new URL(url)
+            if (remote) return target.origin === remote
             if (target.origin === shellOrigin || target.origin === ORIGIN) return true
             // Keep replay and authentication in separate Chromium origins.
             const base = new URL(ORIGIN)
@@ -113,7 +119,7 @@ const configureWindowSecurity = (window, isShell = false) => {
     window.webContents.on('will-navigate', (event, url) => {
         if (isShell ? new URL(url).origin !== shellOrigin : !allowed(url)) {
             event.preventDefault()
-            if (!isShell) openExternal(url)
+            if (!isShell && !remote) openExternal(url)
         }
     })
     window.webContents.on('will-frame-navigate', event => {
@@ -124,11 +130,18 @@ const configureWindowSecurity = (window, isShell = false) => {
     })
     window.webContents.setWindowOpenHandler(({ url }) => {
         if (!isShell && allowed(url)) void window.webContents.loadURL(url).catch(error => console.error(error.message))
-        else openExternal(url)
+        else if (!remote) openExternal(url)
         return { action: 'deny' }
     })
-    window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-    window.webContents.session.setPermissionCheckHandler(() => false)
+    // Only the desktop shell can use the scanner. An embedded archive or
+    // external site must never inherit access to the camera or microphone.
+    const scanner = (contents, permission) => isShell && contents === window.webContents &&
+        permission === 'media' && contents.getURL().startsWith(shellOrigin + '/')
+    window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
+        callback(scanner(contents, permission) && details.isMainFrame && details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'video')
+    })
+    window.webContents.session.setPermissionCheckHandler((contents, permission, origin, details) =>
+        scanner(contents, permission) && new URL(origin).origin === shellOrigin && details.mediaType === 'video')
     window.webContents.on('will-attach-webview', event => event.preventDefault())
 }
 const startShellServer = async () => {
@@ -153,14 +166,20 @@ const startShellServer = async () => {
     shellOrigin = `http://127.0.0.1:${shellServer.address().port}`
 }
 const layoutArchiveView = () => {
-    if (!archiveView || !mainWindow) return
+    if (!mainWindow) return
     const { width, height } = mainWindow.getContentBounds()
     const y = Math.min(height, Math.round(archiveTop * mainWindow.webContents.getZoomFactor()))
-    archiveView.setBounds({ x: 0, y, width, height: Math.max(0, height - y) })
-    archiveView.setVisible(archiveVisible && state.phase === 'running')
+    const active = remoteView || archiveView
+    active?.setBounds({ x: 0, y, width, height: Math.max(0, height - y) })
+    archiveView?.setVisible(archiveVisible && !remoteView && state.phase === 'running')
+    remoteView?.setVisible(archiveVisible)
 }
 const navigateArchive = route => {
     if (typeof route !== 'string' || !route.startsWith('/') || route.startsWith('//')) return
+    if (remoteView) {
+        void useServer(state.server, route).catch(showServerError)
+        return
+    }
     if (!mainWindow || state.phase !== 'running') return
     if (!archiveView) {
         archiveView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } })
@@ -179,6 +198,113 @@ const navigateArchive = route => {
     }
     void archiveView.webContents.loadURL(location.href).catch(error => console.error(error.message))
 }
+// A scanned address is a routing hint, not proof of identity. A different
+// address set must not inherit cookies just because one address overlaps.
+const serverRecord = values => {
+    const origins = serverOrigins(values)
+    const id = createHash('sha256').update(JSON.stringify([...origins].sort())).digest('hex')
+    const label = origins.reduce((best, current) => current.length < best.length ? current : best)
+    return { id, label, origins }
+}
+const partition = (server, origin) => 'persist:archivebox-' + createHash('sha256').update(server.id + origin).digest('hex')
+const saveServers = async () => {
+    const filename = serversFile()
+    await fs.writeFile(filename + '.tmp', JSON.stringify(state.servers.map(server => server.origins)) + '\n')
+    await fs.rename(filename + '.tmp', filename)
+}
+const closeRemote = () => {
+    if (remoteView) {
+        mainWindow.contentView.removeChildView(remoteView)
+        remoteView.webContents.close()
+    }
+    remoteView = null
+    remoteOrigin = state.server = ''
+    layoutArchiveView()
+}
+const showServerError = () => {
+    mainWindow?.webContents.send('navigate', 'settings')
+    mainWindow?.webContents.send('server-error')
+}
+
+// Chromium transport errors include DNS, timeouts, and disconnected networks.
+// Certificate, policy, and application errors must remain visible to the user.
+const transportFailure = code => [-7, -21, -100, -101, -102, -103, -104, -105, -106, -109, -118, -137].includes(code)
+
+// Only probe with unauthenticated HEAD. Never replay form submissions or
+// forward a request, its credentials, or a query string to another origin.
+const useServer = async (id, route = '/public/', action = '', failed = '') => {
+    if (!id) {
+        if (action) return ORIGIN
+        closeRemote()
+        return state
+    }
+    const server = state.servers.find(entry => entry.id === id)
+    if (!server) throw new Error('Find the server again.')
+    const check = async origin => {
+        if (!await isArchiveBox(origin + '/')) throw new Error('ArchiveBox is unavailable.')
+        return origin
+    }
+    const current = id === state.server && failed !== remoteOrigin && remoteOrigin
+    const origin = current && await check(current).catch(() => '') ||
+        await Promise.any(server.origins.filter(url => url !== current && url !== failed).map(check))
+    if (action) return origin
+    if (current === origin && remoteView) {
+        await remoteView.webContents.loadURL(origin + route).catch(error => {
+            // did-fail-load below handles transport failures. Chromium also
+            // reports cancellation here when another navigation took over.
+            if (error.errno !== -3 && !transportFailure(error.errno)) throw error
+        })
+        return state
+    }
+    const next = new WebContentsView({ webPreferences: { partition: partition(server, origin), sandbox: true, nodeIntegration: false, contextIsolation: true } })
+    next.webContents.setUserAgent(next.webContents.getUserAgent() + ' ArchiveBoxNative/Electron')
+    configureWindowSecurity(next, false, origin)
+    try { await next.webContents.loadURL(origin + route) }
+    catch (error) { next.webContents.close(); throw error }
+    // Recovery always opens a fresh GET. A form may have reached the
+    // old address already, so never resend the original request.
+    next.webContents.on('did-fail-load', (_event, code, _message, _url, mainFrame) => {
+        if (mainFrame && transportFailure(code) && next === remoteView) {
+            void useServer(id, '/public/', '', origin).catch(showServerError)
+        }
+    })
+    if (!mainWindow || !state.servers.includes(server)) {
+        next.webContents.close()
+        throw new Error('Server was closed.')
+    }
+    closeRemote()
+    mainWindow.contentView.addChildView(next)
+    remoteView = next
+    remoteOrigin = origin
+    state.server = id
+    layoutArchiveView()
+    return state
+}
+const addressAction = async action => {
+    const origin = await useServer(state.server, undefined, action)
+    if (action === 'copy-address') clipboard.writeText(origin)
+    else openExternal(origin)
+}
+const selectServer = async (id, forget = false) => {
+    if (forget) {
+        const record = state.servers.find(server => server.id === id)
+        if (!record) throw new Error('Unknown server.')
+        if (id === state.server) closeRemote()
+        state.servers = state.servers.filter(server => server !== record)
+        await saveServers()
+        for (const origin of record.origins) await session.fromPartition(partition(record, origin)).clearData()
+        return state
+    }
+    if (!id || state.servers.some(server => server.id === id)) return useServer(id)
+    const origins = discovered.includes(id + '/') ? [id] : connectionAddresses(id)
+    const record = serverRecord(origins)
+    if (!state.servers.some(server => server.id === record.id)) {
+        state.servers = [...state.servers, record]
+        await saveServers()
+        mainWindow.webContents.send('service-state', state)
+    }
+    return useServer(record.id)
+}
 const openWindow = async route => {
     if (mainWindow) {
         if (mainWindow.isMinimized()) mainWindow.restore()
@@ -193,7 +319,7 @@ const openWindow = async route => {
         icon: path.join(__dirname, 'assets', 'icon.png'),
         webPreferences: {
             contextIsolation: true, nodeIntegration: false, sandbox: true,
-            preload: path.join(__dirname, 'preload.js'), webSecurity: true,
+            partition: 'archivebox-shell', preload: path.join(__dirname, 'preload.js'), webSecurity: true,
         },
     })
     configureWindowSecurity(mainWindow, true)
@@ -202,6 +328,9 @@ const openWindow = async route => {
     mainWindow.once('ready-to-show', () => mainWindow?.show())
     mainWindow.on('closed', () => {
         archiveView?.webContents.close()
+        remoteView?.webContents.close()
+        remoteView = null
+        remoteOrigin = state.server = ''
         archiveView = null
         mainWindow = null
     })
@@ -213,8 +342,8 @@ const createApplicationMenu = () => {
             { label: 'View Archive', click: () => void openWindow('/public/') },
             { label: 'Add URLs', click: () => void openWindow('/add/') },
             { type: 'separator' },
-            { label: 'Open in Browser', click: () => openExternal(ORIGIN) },
-            { label: 'Copy Server Address', click: () => clipboard.writeText(ORIGIN) },
+            { label: 'Open in Browser', click: () => void addressAction('open-browser').catch(showServerError) },
+            { label: 'Copy Server Address', click: () => void addressAction('copy-address').catch(showServerError) },
             { label: 'Settings', click: () => void openWindow('settings') },
             { label: 'Quit ArchiveBox', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },
         ] },
@@ -316,8 +445,8 @@ const startDocker = async (credentials, update = false) => {
         setState('starting', 'Starting the local ArchiveBox server…')
         const info = await networkInfo()
         // Only an explicit Any selection should follow new interfaces. Keep
-        // Bonjour and QR addresses restricted to the sharing networks.
-        const selected = bindings(network.any ? { ...network, lan: true, tailnet: true, wan: false } : network, info)
+        // Bonjour restricted to the sharing networks even with Any.
+        const selected = bindings(network.any ? { ...network, lan: true, tailnet: true, wan: true } : network, info)
         const hosts = network.any ? ['0.0.0.0', '::'] : selected.map(item => item.address)
         if (!selected.some(item => item.address === '127.0.0.1')) throw new Error('The local loopback interface is unavailable.')
         const trusted = new Set((network.any ? info.addresses : selected).filter(item => !item.scopeid).map(({ address }) => new URL(serverURL(address, PORT)).origin))
@@ -340,7 +469,7 @@ const startDocker = async (credentials, update = false) => {
         })
         await callDocker(container, 'start')
         await waitForService()
-        activeBindings = selected
+        activeBindings = network.any ? info.addresses.filter(item => !item.scopeid) : selected
         const announced = selected.filter(item => !item.internal && !info.wan.includes(item)).map(item => advertise(item, PORT))
         withdraw = () => announced.forEach(stop => stop())
         setState('running', 'Connected • Local ArchiveBox')
@@ -368,8 +497,8 @@ const updateTray = () => {
         { label: 'Open ArchiveBox', click: () => void openWindow() },
         { label: 'Add URLs', click: () => void openWindow('/add/') },
         { label: 'Admin', click: () => void openWindow('/admin/') },
-        { label: 'Open in Browser', click: () => openExternal(ORIGIN) },
-        { label: 'Copy Server Address', click: () => clipboard.writeText(ORIGIN) },
+        { label: 'Open in Browser', click: () => void addressAction('open-browser').catch(showServerError) },
+        { label: 'Copy Server Address', click: () => void addressAction('copy-address').catch(showServerError) },
         { label: 'Settings', click: () => void openWindow('settings') },
         { type: 'separator' },
         { label: 'Shut Down Server & Quit', click: () => app.quit() },
@@ -397,10 +526,11 @@ ipcMain.handle('service-action', async (event, action, credentials) => {
     if (!trustedSender(event)) throw new Error('Untrusted window')
     if (action === 'network-info') {
         const info = await networkInfo()
-        const active = state.phase === 'running' ? await pairing(activeBindings, PORT) : undefined
+        const active = state.phase === 'running' ? await pairing(activeBindings, PORT, network.baseURL) : undefined
         return { ...info, active }
     }
-    if (action === 'find-servers') return findServers(credentials.trim(), network)
+    if (action === 'find-servers') return discovered = await findServers(credentials.trim(), network)
+    if (action === 'view-server' || action === 'forget-server') return selectServer(credentials, action === 'forget-server')
     if (action === 'copy-network-address') {
         const valid = credentials === ORIGIN + '/' || activeBindings.some(({ address }) => credentials === serverURL(address, PORT))
         if (state.phase !== 'running' || !valid) throw new Error('Check the current server address.')
@@ -453,8 +583,7 @@ ipcMain.handle('service-action', async (event, action, credentials) => {
         await fs.mkdir(DATA_DIR, { recursive: true })
         const error = await shell.openPath(DATA_DIR)
         if (error) throw new Error(error)
-    } else if (action === 'open-browser') openExternal(ORIGIN)
-    else if (action === 'copy-address') clipboard.writeText(ORIGIN)
+    } else if (action === 'open-browser' || action === 'copy-address') await addressAction(action)
     else if (action === 'open-logs') {
         const error = await shell.openPath(path.join(DATA_DIR, 'logs'))
         if (error) throw new Error(error)
@@ -476,7 +605,19 @@ const bootstrap = async () => {
     if (require('electron-squirrel-startup')) return
     if (!app.requestSingleInstanceLock()) { app.quit(); return }
     if (process.platform === 'win32') app.setAppUserModelId('com.archivebox.desktop')
-    app.on('second-instance', () => void openWindow())
+    // OS link handlers deliver the URL in argv on Windows/Linux and
+    // open-url on macOS, including while the app is already running.
+    const fromArgs = argv => argv.find(arg => arg.startsWith('archivebox://connect?'))
+    let pending = fromArgs(process.argv)
+    let ready = false
+    const connect = async link => {
+        if (!ready) { pending = link; return }
+        await openWindow()
+        if (link) mainWindow.webContents.send('connect', link)
+    }
+    app.on('open-url', (event, link) => { event.preventDefault(); void connect(link) })
+    app.on('second-instance', (_event, argv) => void connect(fromArgs(argv)))
+    if (app.isPackaged && process.platform !== 'darwin') app.setAsDefaultProtocolClient('archivebox')
     app.on('activate', () => void openWindow())
     app.on('window-all-closed', () => { if (!tray) app.quit() })
     app.on('before-quit', event => {
@@ -505,6 +646,13 @@ const bootstrap = async () => {
     await app.whenReady()
     try { setNetwork(validateNetwork(JSON.parse(await fs.readFile(networkFile(), 'utf8')))) }
     catch (error) { if (error.code !== 'ENOENT') throw error }
+    if (await exists(serversFile())) {
+        const addresses = JSON.parse(await fs.readFile(serversFile(), 'utf8'))
+        for (const entry of addresses) {
+            try { state.servers.push(serverRecord(Array.isArray(entry) ? entry : [entry])) }
+            catch { console.warn('Ignored an invalid saved server.') }
+        }
+    }
     if (process.platform === 'darwin') app.dock.setIcon(path.join(__dirname, 'assets', 'icon.png'))
     await startShellServer()
     createApplicationMenu()
@@ -518,6 +666,8 @@ const bootstrap = async () => {
     } catch (error) { console.warn(`Tray unavailable: ${error.message}`) }
     setupNeeded = !await exists(path.join(DATA_DIR, 'index.sqlite3')) || await exists(SETUP_MARKER)
     await openWindow()
+    ready = true
+    if (pending) await connect(pending)
     void startDocker()
 }
 void bootstrap().catch(error => {

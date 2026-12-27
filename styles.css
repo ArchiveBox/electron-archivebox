@@ -106,9 +106,10 @@ button {
 .menu-status {
   margin-left: auto;
   padding-right: 8px;
-  color: #8992a6;
-  font-size: 11px;
+  color: #59667f;
+  font-size: 12px;
 }
+#server-choice { max-width: 36vw; margin-left: 4px; border: none; border-radius: 5px; padding: 4px 8px; color: #24477e; font: inherit; font-weight: 600; background: #edf3fc; cursor: pointer; }
 
 .app-toolbar {
   display: flex;
@@ -183,6 +184,10 @@ dd { margin: 6px 0; overflow-wrap: anywhere; }
 .network-row { display: flex; align-items: center; gap: 14px; font-size: 13px; }
 .network-row button { flex: none; }
 .network-row a { color: #315fba; text-underline-offset: 3px; }
+#network-results button { margin-left: auto; }
+#saved-servers:not(:empty) { display: grid; gap: 10px; border-bottom: 1px solid #e2e6f0; padding-bottom: 14px; margin-bottom: 14px; }
+#saved-servers .network-row span { margin-right: auto; overflow-wrap: anywhere; }
+#saved-servers .toolbar-button { min-width: 108px; }
 #network-options { flex-wrap: wrap; gap: 10px 18px; min-height: 34px; }
 #network-options label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
 #network-options label:has(:disabled) { color: #61708a; cursor: default; }
@@ -197,9 +202,16 @@ dd { margin: 6px 0; overflow-wrap: anywhere; }
 #network-form .hint { margin: 0 0 8px; }
 #network-pairing, #network-results:not(:empty) { border-top: 1px solid #e2e6f0; margin-top: 16px; padding-top: 14px; }
 #network-results { display: grid; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
-#guest-qr { width: 320px; padding: 22px; text-align: center; border: 0; border-radius: 14px; color: #202942; }
-#guest-qr::backdrop { background: #17203373; }
-#guest-qr h2 { margin: 0; font-size: 18px; }
+#scan-server { padding: 5px 9px; font-size: 12px; border-radius: 5px; color: #24477e; background: #edf3fc; cursor: pointer; }
+#scan-server:hover { background: #dae8ff; }
+#network-search > .network-row:first-child { margin-bottom: 16px; }
+#network-search h2 { margin: 0 auto 0 0; }
+#scanner video { margin-top: 14px; border-radius: 8px; width: 100%; }
+#scanner-status { font-size: 14px; }
+#scanner, #guest-qr { width: 320px; padding: 22px; text-align: center; border: 0; border-radius: 14px; color: #202942; }
+#scanner { width: 440px; }
+#scanner::backdrop, #guest-qr::backdrop { background: #17203373; }
+#scanner h2, #guest-qr h2 { margin: 0; font-size: 18px; }
 #guest-image { display: block; margin: 8px auto; }
-#guest-qr code { font-size: 13px; }
+#guest-qr code { font-size: 13px; overflow-wrap: anywhere; }
 #network-status { display: inline-block; margin: 8px 0 0 12px; max-width: 70%; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

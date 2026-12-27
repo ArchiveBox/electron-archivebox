@@ -95,7 +95,29 @@ const isArchiveBox = async url => {
     } catch { return false }
 }
 
-const pairing = async (active, port) => {
+const serverOrigins = values => {
+    if (!values.length || values.length > 32) throw new Error('Invalid ArchiveBox addresses.')
+    return [...new Set(values.map(value => {
+        const url = new URL(value)
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.hash || url.search) throw new Error('Use an HTTP or HTTPS server address.')
+        return url.origin
+    }))]
+}
+
+const connectionAddresses = text => {
+    const link = new URL(text)
+    if (link.protocol !== 'archivebox:' || link.host !== 'connect' || link.username || link.password ||
+        !['', '/'].includes(link.pathname) || link.hash || [...link.searchParams.keys()].some(key => key !== 'server')) {
+        throw new Error('Scan an ArchiveBox server QR code.')
+    }
+    return serverOrigins(link.searchParams.getAll('server'))
+}
+
+const connectionQR = urls => {
+    const link = 'archivebox://connect?' + serverOrigins(urls).map(origin => 'server=' + encodeURIComponent(origin + '/')).join('&')
+    return QRCode.toDataURL(link, { width: 416 })
+}
+const pairing = async (active, port, baseURL = '') => {
     // One connection link per archive. Prefer private IPv4, then the remaining
     // reachable interfaces. No credentials or loopback addresses go to peers.
     const priority = ({ address }) => isIPv4(address) && privateIPv4.check(address) ? 0 : 1
@@ -104,9 +126,12 @@ const pairing = async (active, port) => {
         const url = serverURL(address, port)
         return await isArchiveBox(url) ? url : undefined
     }))
-    const urls = reachable.filter(Boolean)
-    const link = 'archivebox://connect?' + urls.map(url => 'server=' + encodeURIComponent(url)).join('&')
-    return { urls, qr: urls.length ? await QRCode.toDataURL(link, { width: 208 }) : undefined }
+    const urls = [...new Set(reachable.filter(Boolean))]
+    if (baseURL) {
+        const host = new URL(baseURL).hostname
+        if (!/^(?:127\.|\[::1\]$)|(?:^|\.)localhost$/i.test(host) && !urls.includes(baseURL + '/')) urls.push(baseURL + '/')
+    }
+    return { urls, qr: urls.length ? await connectionQR(urls) : undefined }
 }
 
 // multicast-dns can announce on the default route if selecting its outgoing
@@ -189,4 +214,4 @@ const findServers = async (input, network) => {
     return found.filter(Boolean)
 }
 
-module.exports = { networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers, tailscaleClient }
+module.exports = { connectionQR, serverOrigins, connectionAddresses, isArchiveBox, networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers, tailscaleClient }

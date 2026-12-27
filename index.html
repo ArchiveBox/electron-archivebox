@@ -26,7 +26,8 @@
         <button class="menu-item" type="button">View</button>
         <button class="menu-item" type="button">Window</button>
         <button class="menu-item" type="button">Help</button>
-        <span class="menu-status">Local ArchiveBox</span>
+        <label class="menu-status">Server <select id="server-choice" aria-label="Server"></select></label>
+        <button id="scan-server" type="button" title="Scan a server QR code with the camera">Scan QR code</button>
       </nav>
 
       <nav class="app-toolbar" aria-label="ArchiveBox navigation">
@@ -63,7 +64,7 @@
         </section>
         <section id="settings-panel" class="settings-panel" hidden>
           <div class="settings-heading"><h1>Settings</h1><button id="close-settings" class="toolbar-button" type="button">Back to archive</button></div>
-          <p>Your archive is stored on this computer. Docker runs the ArchiveBox service in the background.</p>
+          <p>Docker runs the Localhost server on this computer.</p>
           <form id="network-form" class="network-form">
             <h2>Network access</h2>
             <p class="hint">Choose which networks can connect to this device’s archive.</p>
@@ -99,14 +100,19 @@
             <form method="dialog"><button class="primary-button">Done</button></form>
           </dialog>
           <form class="network-form" id="network-search">
-            <h2>Available servers</h2>
+            <div class="network-row">
+              <h2>Available servers</h2>
+              <button id="import-qr" type="button" class="toolbar-button">Open QR image…</button>
+              <input id="qr-file" type="file" accept="image/*" hidden>
+            </div>
+            <div id="saved-servers"></div>
             <div class="network-row">
               <input id="network-host" aria-label="Server hostname or IP address" placeholder="Device name or server address (optional)">
               <button class="toolbar-button" id="network-find">Find ArchiveBox servers</button>
             </div>
             <div id="network-results" role="status"></div>
           </form>
-          <dl><dt>Service</dt><dd id="settings-status"></dd><dt>Archive folder</dt><dd id="settings-data"></dd><dt>Docker image</dt><dd id="settings-image"></dd></dl>
+          <dl><dt>Localhost</dt><dd id="settings-status"></dd><dt>Archive folder</dt><dd id="settings-data"></dd><dt>Docker image</dt><dd id="settings-image"></dd></dl>
           <div class="service-actions">
             <button id="stop-service" class="toolbar-button" data-action="stop" type="button">Stop ArchiveBox</button>
             <button id="restart-service" class="toolbar-button" data-action="restart" type="button">Restart ArchiveBox</button>
@@ -121,6 +127,13 @@
         </section>
       </main>
     </div>
+    <dialog id="scanner" aria-labelledby="scanner-title">
+      <h2 id="scanner-title">Scan a server QR code</h2>
+      <video autoplay muted playsinline></video>
+      <p id="scanner-status" role="status"></p>
+      <form method="dialog"><button class="toolbar-button">Cancel</button></form>
+    </dialog>
+    <script src="./jsQR.js"></script>
     <script src="./renderer.js"></script>
   </body>
 </html>

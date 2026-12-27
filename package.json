@@ -39,6 +39,7 @@
   "dependencies": {
     "dockerode": "^5.0.1",
     "electron-squirrel-startup": "^1.0.1",
+    "jsqr": "^1.4.0",
     "multicast-dns": "^7.2.5",
     "qrcode": "^1.5.4"
   },
@@ -46,7 +47,9 @@
     "forge": {
       "packagerConfig": {
         "asar": true,
+        "protocols": [{ "name": "ArchiveBox", "schemes": ["archivebox"] }],
         "extendInfo": {
+          "NSCameraUsageDescription": "Scan an ArchiveBox QR code to connect to a server.",
           "NSLocalNetworkUsageDescription": "Find ArchiveBox servers and share this server with devices on your local network.",
           "NSBonjourServices": ["_archivebox._tcp"]
         },
