@@ -96,14 +96,17 @@ const isArchiveBox = async url => {
 }
 
 const pairing = async (active, port) => {
-    for (const { address, internal } of active) {
-        if (internal) continue
+    // One connection link per archive. Prefer private IPv4, then the remaining
+    // reachable interfaces. No credentials or loopback addresses go to peers.
+    const priority = ({ address }) => isIPv4(address) && privateIPv4.check(address) ? 0 : 1
+    const peers = active.filter(item => !item.internal).sort((a, b) => priority(a) - priority(b))
+    const reachable = await Promise.all(peers.map(async ({ address }) => {
         const url = serverURL(address, port)
-        if (await isArchiveBox(url)) {
-            // Other devices sign in separately. The QR never includes an API key.
-            return { url, qr: await QRCode.toDataURL('archivebox://connect?server=' + encodeURIComponent(url), { width: 208 }) }
-        }
-    }
+        return await isArchiveBox(url) ? url : undefined
+    }))
+    const urls = reachable.filter(Boolean)
+    const link = 'archivebox://connect?' + urls.map(url => 'server=' + encodeURIComponent(url)).join('&')
+    return { urls, qr: urls.length ? await QRCode.toDataURL(link, { width: 208 }) : undefined }
 }
 
 // multicast-dns can announce on the default route if selecting its outgoing

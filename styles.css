@@ -189,10 +189,12 @@ dd { margin: 6px 0; overflow-wrap: anywhere; }
 #network-options input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: #315fba; }
 #network-options #network-bind-address { flex: 1 1 190px; min-width: 150px; }
 #tailscale-guide { text-decoration: none; padding: 5px 9px; font-size: 12px; }
-#network-advanced summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #4a5875; }
+.network-form summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #4a5875; }
 #network-advanced { margin: 16px 0; }
-#network-advanced[open] summary { margin-bottom: 12px; }
-#network-address { margin-right: auto; }
+.network-form details[open] summary { margin-bottom: 12px; }
+#network-addresses code { margin-right: auto; overflow-wrap: anywhere; }
+#network-addresses .network-row { margin-bottom: 8px; }
+#network-form .hint { margin: 0 0 8px; }
 #network-pairing, #network-results:not(:empty) { border-top: 1px solid #e2e6f0; margin-top: 16px; padding-top: 14px; }
 #network-results { display: grid; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
 #guest-qr { width: 320px; padding: 22px; text-align: center; border: 0; border-radius: 14px; color: #202942; }

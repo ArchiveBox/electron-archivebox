@@ -66,6 +66,7 @@
           <p>Your archive is stored on this computer. Docker runs the ArchiveBox service in the background.</p>
           <form id="network-form" class="network-form">
             <h2>Network access</h2>
+            <p class="hint">Choose which networks can connect to this device’s archive.</p>
             <div id="network-options" class="network-row" role="group" aria-label="Share with">
               <label title="All IPv4 and IPv6 interfaces"><input type="checkbox" id="network-any">Any</label>
               <label><input type="checkbox" id="network-tailnet" disabled>Tailnet</label>
@@ -84,11 +85,11 @@
             </details>
             <button id="network-save" class="primary-button" type="submit">Apply &amp; restart</button>
             <span id="network-status" role="status"></span>
-            <div id="network-pairing" class="network-row" hidden>
-              <code id="network-address"></code>
-              <button id="network-copy" class="toolbar-button" type="button">Copy address</button>
-              <button id="network-qr" class="toolbar-button" type="button">Show QR code</button>
-            </div>
+            <details id="network-pairing" hidden>
+              <summary>Show addresses</summary>
+              <div id="network-addresses"></div>
+              <button id="network-qr" class="toolbar-button" type="button" hidden>Show QR code</button>
+            </details>
           </form>
           <dialog id="guest-qr" aria-labelledby="qr-title">
             <h2 id="qr-title">Guest QR code</h2>
@@ -105,7 +106,7 @@
             </div>
             <div id="network-results" role="status"></div>
           </form>
-          <dl><dt>Service</dt><dd id="settings-status"></dd><dt>Archive folder</dt><dd id="settings-data"></dd><dt>Local address</dt><dd id="settings-origin"></dd><dt>Docker image</dt><dd id="settings-image"></dd></dl>
+          <dl><dt>Service</dt><dd id="settings-status"></dd><dt>Archive folder</dt><dd id="settings-data"></dd><dt>Docker image</dt><dd id="settings-image"></dd></dl>
           <div class="service-actions">
             <button id="stop-service" class="toolbar-button" data-action="stop" type="button">Stop ArchiveBox</button>
             <button id="restart-service" class="toolbar-button" data-action="restart" type="button">Restart ArchiveBox</button>

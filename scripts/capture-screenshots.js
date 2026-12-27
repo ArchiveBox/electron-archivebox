@@ -31,7 +31,7 @@ const contentPage = async (electronApp, shellPage, port) => {
     const page = context.pages().find(candidate => candidate !== shellPage)
         || await context.waitForEvent('page', { predicate: candidate => candidate !== shellPage })
     page.setDefaultTimeout(30000)
-    await page.waitForURL(url => url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname) && url.port === String(port))
+    await page.waitForURL(url => url.protocol === 'http:' && url.hostname === 'web.archivebox.localhost' && url.port === String(port))
     return page
 }
 const waitForRunning = async page => {
@@ -160,9 +160,10 @@ const captureRealScreens = async ({ dataDir, userDataDir, port, containerName })
         assert.equal(await any.isChecked(), false)
         await any.check()
         for (const key of ['tailnet', 'lan', 'wan', 'custom']) {
-            assert.ok(await page.locator('#network-' + key).isDisabled())
+            assert.equal(await page.locator('#network-' + key).isChecked(), false)
         }
         await any.uncheck()
+        assert.ok(await page.locator('#network-custom').isEnabled())
         for (const key of ['tailnet', 'lan']) {
             const box = page.locator('#network-' + key)
             assert.ok(await box.isChecked(), key + ' defaults on')
@@ -197,6 +198,9 @@ const captureRealScreens = async ({ dataDir, userDataDir, port, containerName })
         await frame.locator('input[name="username"]').waitFor()
         await capture(page, 'login', 'Sign in', 'ArchiveBox requires the administrator created during setup before adding pages.', ['Real authentication form reached by Add URLs'])
         await login(page, frame)
+        assert.equal(new URL(frame.url()).hostname, 'admin.archivebox.localhost')
+        assert.equal(await frame.getByText('This address differs from the configured BASE_URL').count(), 0)
+        assert.equal(await frame.locator('#archivebox-setup-wizard').count(), 0)
         await frame.locator('#id_url').fill('https://example.com\nhttps://example.org')
         await frame.getByPlaceholder('Add tag...').fill('desktop-demo')
         await frame.getByPlaceholder('Add tag...').press('Enter')
@@ -335,9 +339,10 @@ const captureRealScreens = async ({ dataDir, userDataDir, port, containerName })
             }
             const addresses = [...expected].map(HostIp => ({ HostIp, HostPort: String(configuration.port) }))
             assert.deepEqual(actual.HostConfig.PortBindings['5797/tcp'], addresses, 'Docker publishes only the selected interfaces and port')
-            assert.ok(actual.Config.Env.includes(`BASE_URL=${configuration.baseURL}`), 'Docker receives the selected base URL')
+            const canonical = configuration.baseURL || (configuration.lan && expected.size > 1 ? '' : `http://archivebox.localhost:${configuration.port}`)
+            assert.ok(actual.Config.Env.includes(`BASE_URL=${canonical}`), 'Docker receives the selected base URL')
             const trusted = [...expected].map(ip => `http://${ip}:${configuration.port}`)
-            if (configuration.baseURL) trusted.push(configuration.baseURL)
+            trusted.push(configuration.baseURL || `http://archivebox.localhost:${configuration.port}`)
             assert.ok(actual.Config.Env.includes(`CSRF_TRUSTED_ORIGINS=${trusted.join(',')}`), 'Docker receives the actual local and configured trusted origins')
             const response = await fetch(`http://127.0.0.1:${configuration.port}/public/`, { redirect: 'manual' })
             assert.ok([200, 301, 302].includes(response.status), `The real ArchiveBox service responds on configured port ${configuration.port}`)

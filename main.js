@@ -11,10 +11,11 @@ const DATA_DIR = process.env.ARCHIVEBOX_DATA_DIR || path.join(os.homedir(), 'arc
 const configuredPort = Number(process.env.ARCHIVEBOX_PORT || 5797)
 let PORT = Number.isInteger(configuredPort) && configuredPort > 0 && configuredPort < 65536 ? configuredPort : 5797
 const IMAGE = process.env.ARCHIVEBOX_IMAGE || 'archivebox/archivebox:latest'
-let ORIGIN = `http://127.0.0.1:${PORT}`
+let ORIGIN = `http://archivebox.localhost:${PORT}`
 const CONTAINER_PORT = 5797
 let network = { any: false, tailnet: true, lan: true, wan: false, custom: '', port: PORT, baseURL: '' }
 let activeBindings = []
+let localSubdomains = false
 const SETUP_MARKER = `${DATA_DIR}.desktop-setup-pending`
 const SHELL_FILES = {
     '/': ['text/html', 'index.html'],
@@ -71,7 +72,7 @@ const validateNetwork = value => {
 const setNetwork = next => {
     network = next
     PORT = network.port
-    ORIGIN = `http://127.0.0.1:${PORT}`
+    ORIGIN = network.baseURL || `http://archivebox.localhost:${PORT}`
     state = { ...state, network, origin: ORIGIN }
 }
 const networkFile = () => path.join(app.getPath('userData'), 'network.json')
@@ -100,7 +101,14 @@ const openExternal = url => {
 }
 const configureWindowSecurity = (window, isShell = false) => {
     const allowed = url => {
-        try { return [shellOrigin, ORIGIN, network.baseURL].includes(new URL(url).origin) } catch { return false }
+        try {
+            const target = new URL(url)
+            if (target.origin === shellOrigin || target.origin === ORIGIN) return true
+            // Keep replay and authentication in separate Chromium origins.
+            const base = new URL(ORIGIN)
+            return base.hostname.endsWith('.localhost') && target.protocol === base.protocol &&
+                target.port === base.port && target.hostname.endsWith('.' + base.hostname)
+        } catch { return false }
     }
     window.webContents.on('will-navigate', (event, url) => {
         if (isShell ? new URL(url).origin !== shellOrigin : !allowed(url)) {
@@ -164,7 +172,12 @@ const navigateArchive = route => {
         mainWindow.contentView.addChildView(archiveView)
         layoutArchiveView()
     }
-    void archiveView.webContents.loadURL(ORIGIN + route).catch(error => console.error(error.message))
+    const location = new URL(ORIGIN + route)
+    if (localSubdomains) {
+        const role = route.startsWith('/public/') ? 'web' : 'admin'
+        location.hostname = role + '.' + location.hostname
+    }
+    void archiveView.webContents.loadURL(location.href).catch(error => console.error(error.message))
 }
 const openWindow = async route => {
     if (mainWindow) {
@@ -200,8 +213,8 @@ const createApplicationMenu = () => {
             { label: 'View Archive', click: () => void openWindow('/public/') },
             { label: 'Add URLs', click: () => void openWindow('/add/') },
             { type: 'separator' },
-            { label: 'Open in Browser', click: () => openExternal(network.baseURL || ORIGIN) },
-            { label: 'Copy Server Address', click: () => clipboard.writeText(network.baseURL || ORIGIN) },
+            { label: 'Open in Browser', click: () => openExternal(ORIGIN) },
+            { label: 'Copy Server Address', click: () => clipboard.writeText(ORIGIN) },
             { label: 'Settings', click: () => void openWindow('settings') },
             { label: 'Quit ArchiveBox', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },
         ] },
@@ -263,8 +276,8 @@ const waitForService = async () => {
         const controller = new AbortController()
         const timeout = setTimeout(() => controller.abort(), 3000)
         try {
-            const response = await fetch(`${ORIGIN}/public/`, { redirect: 'manual', signal: controller.signal })
-            if ([200, 301, 302].includes(response.status)) return
+            const response = await fetch(`http://127.0.0.1:${PORT}/health/`, { redirect: 'manual', signal: controller.signal })
+            if (response.ok && response.headers.get('X-ArchiveBox-Health') === 'OK') return
         } catch { /* The container may still be initializing the server. */ }
         finally { clearTimeout(timeout) }
         await new Promise(resolve => setTimeout(resolve, 1000))
@@ -308,10 +321,16 @@ const startDocker = async (credentials, update = false) => {
         const hosts = network.any ? ['0.0.0.0', '::'] : selected.map(item => item.address)
         if (!selected.some(item => item.address === '127.0.0.1')) throw new Error('The local loopback interface is unavailable.')
         const trusted = new Set((network.any ? info.addresses : selected).filter(item => !item.scopeid).map(({ address }) => new URL(serverURL(address, PORT)).origin))
-        if (network.baseURL) trusted.add(network.baseURL)
+        // Local replay needs a canonical hostname for isolated snapshot origins.
+        // A shared archive must accept the host each peer actually connected to.
+        const shared = network.any || selected.some(item => !item.internal)
+        const baseURL = network.baseURL || (shared ? '' : ORIGIN)
+        localSubdomains = !!baseURL && new URL(baseURL).hostname.endsWith('.localhost')
+        const mode = localSubdomains ? 'safe-subdomains-fullreplay' : 'safe-onedomain-nojsreplay'
+        trusted.add(ORIGIN)
         container = await callDocker(docker, 'createContainer', {
             Image: IMAGE, Cmd: ['archivebox', 'server', `0.0.0.0:${CONTAINER_PORT}`],
-            Env: [`BASE_URL=${network.baseURL}`, `CSRF_TRUSTED_ORIGINS=${[...trusted].join(',')}`, 'SERVER_SECURITY_MODE=safe-onedomain-nojsreplay'],
+            Env: [`BASE_URL=${baseURL}`, `CSRF_TRUSTED_ORIGINS=${[...trusted].join(',')}`, `SERVER_SECURITY_MODE=${mode}`],
             HostConfig: {
                 Binds: [`${DATA_DIR}:/data`],
                 PortBindings: { [`${CONTAINER_PORT}/tcp`]: hosts.map(HostIp => ({ HostIp, HostPort: String(PORT) })) },
@@ -349,8 +368,8 @@ const updateTray = () => {
         { label: 'Open ArchiveBox', click: () => void openWindow() },
         { label: 'Add URLs', click: () => void openWindow('/add/') },
         { label: 'Admin', click: () => void openWindow('/admin/') },
-        { label: 'Open in Browser', click: () => openExternal(network.baseURL || ORIGIN) },
-        { label: 'Copy Server Address', click: () => clipboard.writeText(network.baseURL || ORIGIN) },
+        { label: 'Open in Browser', click: () => openExternal(ORIGIN) },
+        { label: 'Copy Server Address', click: () => clipboard.writeText(ORIGIN) },
         { label: 'Settings', click: () => void openWindow('settings') },
         { type: 'separator' },
         { label: 'Shut Down Server & Quit', click: () => app.quit() },
@@ -383,8 +402,8 @@ ipcMain.handle('service-action', async (event, action, credentials) => {
     }
     if (action === 'find-servers') return findServers(credentials.trim(), network)
     if (action === 'copy-network-address') {
-        const active = await pairing(activeBindings, PORT)
-        if (state.phase !== 'running' || !active || credentials !== active.url) throw new Error('Check the current server address.')
+        const valid = credentials === ORIGIN + '/' || activeBindings.some(({ address }) => credentials === serverURL(address, PORT))
+        if (state.phase !== 'running' || !valid) throw new Error('Check the current server address.')
         clipboard.writeText(credentials)
         return
     }
@@ -434,8 +453,8 @@ ipcMain.handle('service-action', async (event, action, credentials) => {
         await fs.mkdir(DATA_DIR, { recursive: true })
         const error = await shell.openPath(DATA_DIR)
         if (error) throw new Error(error)
-    } else if (action === 'open-browser') openExternal(network.baseURL || ORIGIN)
-    else if (action === 'copy-address') clipboard.writeText(network.baseURL || ORIGIN)
+    } else if (action === 'open-browser') openExternal(ORIGIN)
+    else if (action === 'copy-address') clipboard.writeText(ORIGIN)
     else if (action === 'open-logs') {
         const error = await shell.openPath(path.join(DATA_DIR, 'logs'))
         if (error) throw new Error(error)

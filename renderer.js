@@ -8,9 +8,14 @@ const element = id => document.getElementById(id)
 const busyPhases = ['connecting', 'pulling', 'starting', 'stopping']
 const normalizeRoute = value => value?.startsWith('/') && !value.startsWith('//') ? value : '/public/'
 let interfaces
+const choices = ['tailnet', 'lan', 'wan', 'custom']
+let selected = {}
 const updateOptions = () => {
     const address = element('network-bind-address')
-    const disabled = element('network-any').checked || networkSaving || busyPhases.includes(state.phase)
+    const disabled = networkSaving || busyPhases.includes(state.phase)
+    // Any temporarily hides the individual selections. Unchecking it restores
+    // them, while choosing a specific interface starts a new selection.
+    for (const key of choices) element('network-' + key).checked = !element('network-any').checked && !!selected[key]
     element('network-custom').disabled = disabled
     address.disabled = disabled
     address.required = element('network-custom').checked && !element('network-any').checked
@@ -34,8 +39,32 @@ const refreshNetwork = async () => {
     for (const key of ['lan', 'wan']) element('network-' + key).title = info[key].map(item => item.address).join(', ')
     updateOptions()
     element('network-pairing').hidden = !info.active
-    if (info.active) {
-        element('network-address').textContent = element('guest-address').textContent = info.active.url
+    if (!info.active) return
+    const list = element('network-addresses')
+    list.replaceChildren()
+    for (const url of new Set([...info.active.urls, state.origin + '/'])) {
+        const row = document.createElement('div')
+        row.className = 'network-row'
+        const code = document.createElement('code')
+        code.textContent = url
+        if (!list.children.length) code.id = 'network-address'
+        const copy = document.createElement('button')
+        copy.type = 'button'
+        copy.className = 'toolbar-button'
+        copy.textContent = 'Copy address'
+        copy.addEventListener('click', async () => {
+            try {
+                await window.archivebox.action('copy-network-address', url)
+                copy.textContent = 'Address copied'
+                setTimeout(() => { copy.textContent = 'Copy address' }, 1800)
+            } catch { await refreshNetwork() }
+        })
+        row.append(code, copy)
+        list.append(row)
+    }
+    element('network-qr').hidden = !info.active.qr
+    if (info.active.qr) {
+        element('guest-address').textContent = info.active.urls.join(' · ')
         element('guest-image').src = info.active.qr
     } else element('guest-qr').close()
 }
@@ -80,11 +109,11 @@ const renderState = next => {
     element('update-service').disabled = busy || state.setupNeeded
     element('settings-status').textContent = state.message
     element('settings-data').textContent = state.dataDir
-    element('settings-origin').textContent = state.origin
     element('settings-image').textContent = state.image
     const networkKey = JSON.stringify(state.network)
     if (state.network && networkKey !== renderedNetwork) {
-        for (const key of ['any', 'tailnet', 'lan', 'wan', 'custom']) element('network-' + key).checked = !!state.network[key]
+        element('network-any').checked = state.network.any
+        selected = { ...state.network }
         element('network-bind-address').value = state.network.custom
         element('network-port').value = state.network.port
         element('network-base-url').value = state.network.baseURL
@@ -128,17 +157,6 @@ window.addEventListener('DOMContentLoaded', async () => {
     element('setup-network-settings').addEventListener('click', () => { settingsOpen = true; renderState(state) })
     window.addEventListener('focus', refreshNetwork)
     element('network-qr').addEventListener('click', () => element('guest-qr').showModal())
-    element('network-copy').addEventListener('click', async event => {
-        const button = event.currentTarget
-        try { await window.archivebox.action('copy-network-address', element('network-address').textContent) }
-        catch {
-            element('network-status').textContent = 'Check the server address and try again.'
-            await refreshNetwork()
-            return
-        }
-        button.textContent = 'Address copied'
-        setTimeout(() => { button.textContent = 'Copy address' }, 1800)
-    })
     element('network-search').addEventListener('submit', async event => {
         event.preventDefault()
         const results = element('network-results')
@@ -158,19 +176,24 @@ window.addEventListener('DOMContentLoaded', async () => {
         finally { element('network-find').disabled = false }
     })
     element('network-any').addEventListener('change', updateOptions)
-    element('network-custom').addEventListener('change', () => {
-        updateOptions()
-        if (element('network-custom').checked) element('network-bind-address').focus()
-    })
+    for (const key of choices) {
+        element('network-' + key).addEventListener('change', event => {
+            if (element('network-any').checked) selected = {}
+            element('network-any').checked = false
+            selected[key] = event.target.checked
+            updateOptions()
+            if (key === 'custom' && selected.custom) element('network-bind-address').focus()
+        })
+    }
     element('network-advanced').addEventListener('invalid', () => { element('network-advanced').open = true }, true)
     element('network-form').addEventListener('submit', async event => {
         event.preventDefault()
         const settings = {
             any: element('network-any').checked,
-            tailnet: element('network-tailnet').checked,
-            lan: element('network-lan').checked,
-            wan: element('network-wan').checked,
-            custom: element('network-custom').checked ? element('network-bind-address').value : '',
+            tailnet: !!selected.tailnet,
+            lan: !!selected.lan,
+            wan: !!selected.wan,
+            custom: selected.custom ? element('network-bind-address').value : '',
             port: Number(element('network-port').value),
             baseURL: element('network-base-url').value,
         }
