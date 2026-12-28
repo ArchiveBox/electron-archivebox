@@ -32,6 +32,11 @@ concurrency:
   group: electron-archivebox-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'main-release' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # Use a separate key pair to identify AWS activity from this repository.
+  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID_ELECTRON_ARCHIVEBOX }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY_ELECTRON_ARCHIVEBOX }}
+
 jobs:
   changes:
     runs-on: ubuntu-26.04

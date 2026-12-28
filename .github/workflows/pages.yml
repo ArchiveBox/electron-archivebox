@@ -15,6 +15,9 @@ permissions:
   actions: read
 
 env:
+  # Use a separate key pair to identify AWS activity from this repository.
+  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID_ELECTRON_ARCHIVEBOX }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY_ELECTRON_ARCHIVEBOX }}
   # Repository-specific output; all publication logic below is a local copy.
   SITE_OUTPUT: _site
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
