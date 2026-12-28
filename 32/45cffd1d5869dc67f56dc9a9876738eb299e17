@@ -1,0 +1,21 @@
+main.js
+  s_557010352b5004::t_7a2da8ce733570 1,8,209-217,220-221,224-312,341-343,345-349,364,368,396,426-429,431-432,788-790
+network.js
+  s_557010352b5004::t_366d8a43a8ad0c 89-90,92,95-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3245cffd1d5869dc67f56dc9a9876738eb299e17",
+  "prompts": {},
+  "sessions": {
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
