@@ -86,29 +86,19 @@ const bindings = (network, info) => {
 
 const serverURL = (address, port) => `http://${isIPv6(address) ? '[' + address + ']' : address}:${port}/`
 
-const isArchiveBox = async url => {
-    try {
-        // Liveness runs independently of the collection and returns ArchiveBox's
-        // identity without building a full OpenAPI schema on each discovered host.
-        const response = await fetch(url + 'health/', { method: 'HEAD', redirect: 'error', credentials: 'omit', signal: globalThis.AbortSignal.timeout(4000) })
-        return response.ok && response.headers.get('X-ArchiveBox-Health') === 'OK'
-    } catch { return false }
-}
-
-// ArchiveBox scopes the CSRF cookie name to a collection. Compare that
-// suffix only on edits to saved address sets. The value stays out of the
-// browser session, and a redirect cannot vouch for a different origin.
+// Cookie names can be shared by collections prepared from the same image.
+// Only the server's collection identifier can link two different origins.
 const collectionID = async origin => {
-    const response = await fetch(origin + '/admin/login/', {
+    const response = await fetch(new URL('/health/', origin), {
         method: 'HEAD', redirect: 'error', credentials: 'omit', signal: globalThis.AbortSignal.timeout(4000),
     })
-    if (response.ok) {
-        for (const cookie of response.headers.getSetCookie()) {
-            const id = /^archivebox_csrftoken_([a-f0-9]{8})=/.exec(cookie)?.[1]
-            if (id) return id
-        }
-    }
-    throw new Error('Could not identify the ArchiveBox collection.')
+    if (!response.ok || response.headers.get('X-ArchiveBox-Health') !== 'OK') throw new Error('ArchiveBox is unavailable.')
+    const collection = response.headers.get('X-ArchiveBox-Collection')
+    return /^[0-9a-f]{32}$/.test(collection) ? collection : null
+}
+const isArchiveBox = async url => {
+    try { await collectionID(url); return true }
+    catch { return false }
 }
 
 const serverOrigins = values => {

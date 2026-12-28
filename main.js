@@ -1,11 +1,11 @@
-const { app, session, BrowserWindow, WebContentsView, ipcMain, Menu, shell, Tray, nativeImage, clipboard } = require('electron')
+const { app, session, safeStorage, BrowserWindow, WebContentsView, ipcMain, Menu, shell, Tray, nativeImage, clipboard } = require('electron')
 const fs = require('node:fs/promises')
 const http = require('node:http')
 const { createHash } = require('node:crypto')
 const os = require('node:os')
 const path = require('node:path')
 const { createDockerClient } = require('./docker-client')
-const { collectionID, connectionAddresses, serverOrigins, isArchiveBox, networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers } = require('./network')
+const { collectionID, connectionAddresses, serverOrigins, networkInfo, parseAddresses, bindings, serverURL, pairing, advertise, findServers } = require('./network')
 
 const DATA_DIR = process.env.ARCHIVEBOX_DATA_DIR || path.join(os.homedir(), 'archivebox')
 const configuredPort = Number(process.env.ARCHIVEBOX_PORT || 5797)
@@ -206,11 +206,109 @@ const serverRecord = (values, savedID) => {
     const label = origins.reduce((best, current) => current.length < best.length ? current : best)
     return { id, label, origins }
 }
-const partition = (server, origin) => 'persist:archivebox-' + createHash('sha256').update(server.id + origin).digest('hex')
+// Rebuild remote browser sessions from a verified key after a restart. A
+// persistent cookie could otherwise go to a new occupant of a LAN address.
+const partition = (server, origin) => 'archivebox-' + createHash('sha256').update(server.id + origin).digest('hex')
+// IPC sends state.servers to the picker. Keep credentials entirely in the
+// main process and persist only OS-encrypted data, bound to its server ID.
+const credentials = new Map()
+const signingIn = new Map()
+const hasKeyStore = async () => await safeStorage.isAsyncEncryptionAvailable() &&
+    (process.platform !== 'linux' || !['unknown', 'basic_text'].includes(safeStorage.getSelectedStorageBackend()))
 const saveServers = async () => {
     const filename = serversFile()
-    await fs.writeFile(filename + '.tmp', JSON.stringify(state.servers.map(({ id, origins }) => ({ id, origins }))) + '\n')
+    const records = state.servers.map(({ id, origins }) => ({ id, origins, encrypted: credentials.get(id)?.encrypted }))
+    await fs.writeFile(filename + '.tmp', JSON.stringify(records) + '\n', { mode: 0o600 })
     await fs.rename(filename + '.tmp', filename)
+}
+const restoreKey = async (server, encrypted) => {
+    if (!encrypted || !await hasKeyStore()) return
+    try {
+        const { result } = await safeStorage.decryptStringAsync(Buffer.from(encrypted, 'base64'))
+        const key = JSON.parse(result)
+        if (key.id === server.id && key.token && (!key.expires || Date.parse(key.expires) > Date.now())) {
+            credentials.set(server.id, { ...key, encrypted })
+        }
+    } catch { console.warn('Unable to open the saved API key. Sign in again.') }
+}
+const isLoginCookie = cookie => /^archivebox_sessionid_[a-f0-9]{8,32}$/.test(cookie.name)
+const apiPost = {
+    method: 'POST', redirect: 'error', body: '{}', cache: 'no-store',
+}
+const saveLogin = async (server, origin, browser) => {
+    const cookies = await browser.cookies.get({ url: origin })
+    const login = cookies.find(isLoginCookie)
+    const saved = credentials.get(server.id)
+    if (!login || saved?.collection || (saved && saved.origin !== origin)) return
+    const csrf = cookies.find(cookie => cookie.name === login.name.replace('sessionid_', 'csrftoken_'))
+    if (!csrf) return
+    const collection = await collectionID(origin)
+    if (saved && !collection) return
+
+    // Chromium attaches only the cookies for this partition. Never read the
+    // password or expose the resulting token to the website or the picker.
+    const response = await browser.fetch(origin + '/api/v1/auth/get_api_token', {
+        ...apiPost, credentials: 'include', bypassCustomProtocolHandlers: true,
+        headers: { 'Content-Type': 'application/json', Origin: origin, 'X-CSRFToken': csrf.value },
+        signal: globalThis.AbortSignal.timeout(8000),
+    })
+    if (!response.ok) return
+    const { success, token, expires } = await response.json()
+    if (!success || !token) return
+    const key = { id: server.id, collection, origin, secure: origin.startsWith('https:'), token, expires }
+    if (await hasKeyStore()) key.encrypted = (await safeStorage.encryptStringAsync(JSON.stringify(key))).toString('base64')
+    if (!(await browser.cookies.get({ url: origin, name: login.name })).some(cookie => cookie.value === login.value) ||
+        !state.servers.includes(server) || credentials.get(server.id) !== saved) return
+    credentials.set(server.id, key)
+    await saveServers()
+}
+const signOut = async server => {
+    if (!credentials.delete(server.id)) return
+    await Promise.all([saveServers(), ...server.origins.map(origin => session.fromPartition(partition(server, origin)).clearData({ dataTypes: ['cookies'] }))])
+}
+const observeLogin = (server, origin, contents) => {
+    const browser = contents.session
+    const changed = (_event, cookie, cause, removed) => {
+        const key = credentials.get(server.id)
+        // Chromium sends a removal before overwriting a cookie. Only revoke
+        // the other browser sessions when this one was actually signed out.
+        if (key && isLoginCookie(cookie) && removed && cause !== 'overwrite') {
+            void signOut(server).catch(() => console.warn('Unable to clear saved sign-in.'))
+        }
+    }
+    browser.cookies.on('changed', changed)
+    contents.once('destroyed', () => browser.cookies.off('changed', changed))
+    contents.on('did-finish-load', () => {
+        if (new URL(contents.getURL()).origin === origin && !credentials.get(server.id)?.collection && !signingIn.has(server.id)) {
+            signingIn.set(server.id, saveLogin(server, origin, browser)
+                .catch(() => console.warn('Automatic server sign-in unavailable.'))
+                .finally(() => signingIn.delete(server.id)))
+        }
+    })
+}
+const openSession = async (server, origin, key) => {
+    const browser = session.fromPartition(partition(server, origin))
+    if ((await browser.cookies.get({ url: origin })).some(isLoginCookie)) return
+    if (credentials.get(server.id) !== key) throw new Error('Server sign-in changed.')
+    // The caller has just checked this origin's collection ID without any
+    // credentials. Use the key once to mint a new host-only browser cookie.
+    const response = await fetch(origin + '/api/v1/auth/browser_session', {
+        ...apiPost, credentials: 'omit',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key.token },
+        signal: globalThis.AbortSignal.timeout(8000),
+    })
+    if ([401, 403].includes(response.status)) return signOut(server)
+    if (!response.ok) throw new Error('Unable to sign in to this archive.')
+    const { admin_url, cookie } = await response.json()
+    const secure = origin.startsWith('https:')
+    if (new URL(admin_url).origin !== origin || !cookie?.value || !isLoginCookie(cookie) ||
+        (cookie.secure && !secure) || !(cookie.expires > Date.now() / 1000) || credentials.get(server.id) !== key) {
+        throw new Error('Invalid ArchiveBox session.')
+    }
+    await browser.cookies.set({
+        url: origin, name: cookie.name, value: cookie.value, path: '/', httpOnly: true, secure,
+        expirationDate: cookie.expires, sameSite: 'lax',
+    })
 }
 const closeRemote = () => {
     if (remoteView) {
@@ -240,8 +338,15 @@ const useServer = async (id, route = '/public/', action = '', failed = '') => {
     }
     const server = state.servers.find(entry => entry.id === id)
     if (!server) throw new Error('Find the server again.')
+    // A route change immediately after login can race the key exchange.
+    await signingIn.get(server.id)
+    const key = credentials.get(server.id)
     const check = async origin => {
-        if (!await isArchiveBox(origin + '/')) throw new Error('ArchiveBox is unavailable.')
+        const collection = await collectionID(origin)
+        if (key && ((key.secure && !origin.startsWith('https:')) ||
+            (key.collection ? key.collection !== collection : key.origin !== origin))) {
+            throw new Error('ArchiveBox collection changed.')
+        }
         return origin
     }
     const current = id === state.server && failed !== remoteOrigin && remoteOrigin
@@ -256,9 +361,11 @@ const useServer = async (id, route = '/public/', action = '', failed = '') => {
         })
         return state
     }
+    if (key) await openSession(server, origin, key)
     const next = new WebContentsView({ webPreferences: { partition: partition(server, origin), sandbox: true, nodeIntegration: false, contextIsolation: true } })
     next.webContents.setUserAgent(next.webContents.getUserAgent() + ' ArchiveBoxNative/Electron')
     configureWindowSecurity(next, false, origin)
+    observeLogin(server, origin, next.webContents)
     try { await next.webContents.loadURL(origin + route) }
     catch (error) { next.webContents.close(); throw error }
     // Recovery always opens a fresh GET. A form may have reached the
@@ -286,6 +393,7 @@ const addressAction = async action => {
     else openExternal(origin)
 }
 const clearSessions = async record => {
+    credentials.delete(record.id)
     for (const origin of record.origins) await session.fromPartition(partition(record, origin)).clearData()
 }
 const selectServer = async (id, forget = false) => {
@@ -315,9 +423,13 @@ const selectServer = async (id, forget = false) => {
             ...matches.map(server => Promise.any(server.origins.map(collectionID))),
             ...added.map(collectionID),
         ])
-        if (new Set(ids).size !== 1) throw new Error('The addresses belong to different ArchiveBox collections.')
+        if (!ids[0] || new Set(ids).size !== 1 || matches.some(server => {
+            const key = credentials.get(server.id)
+            return key && key.collection !== ids[0]
+        })) throw new Error('The addresses belong to different ArchiveBox collections.')
     }
-    const record = serverRecord([...new Set([...previous, ...added])], active?.id)
+    // The active browser's login and logout listeners retain this object.
+    const record = Object.assign(active || {}, serverRecord([...new Set([...previous, ...added])], active?.id))
     state.servers = [...state.servers.filter(server => !matches.includes(server)), record]
     await saveServers()
     mainWindow.webContents.send('service-state', state)
@@ -673,7 +785,9 @@ const bootstrap = async () => {
             try {
                 // Older versions stored either one URL or an array of URLs.
                 const origins = typeof entry === 'string' ? [entry] : entry.origins || entry
-                state.servers.push(serverRecord(origins, entry.id))
+                const server = serverRecord(origins, entry.id)
+                state.servers.push(server)
+                await restoreKey(server, entry.encrypted)
             }
             catch { console.warn('Ignored an invalid saved server.') }
         }
