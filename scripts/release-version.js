@@ -12,9 +12,14 @@ const releaseVersion = () => {
         const tags = git('tag', '--merged', 'HEAD', '--list', 'v*').split('\n').filter(tag => /^v\d+\.\d+\.\d+$/.test(tag))
         const tag = tags.sort((a, b) => b.slice(1).localeCompare(a.slice(1), undefined, { numeric: true }))[0]
         assert.ok(tag, 'Server compatibility captures require an existing desktop app release')
-        // Keep this in sync with ci.yml. Only Pages runs build-site.js.
-        const marketingFile = file => file === 'README.md' || file === '.github/workflows/pages.yml' || file === 'scripts/build-site.js' || file.startsWith('docs/') || file.startsWith('.github/pages/')
-        assert.ok(git('diff', '--name-only', tag, 'HEAD').split('\n').filter(Boolean).every(marketingFile), 'Unreleased desktop app changes require the normal push release before server compatibility capture')
+        // Workflow and review updates can land with [skip ci] after a release.
+        // Keep the list narrow so a change to the app, packager or capture
+        // scripts can never be attributed to an already published version.
+        const unchangedApp = file => [
+            'README.md', 'AGENTS.md', 'scripts/build-site.js',
+            '.github/workflows/pages.yml', '.github/workflows/ci.yml', '.github/workflows/code-review.yml',
+        ].includes(file) || file.startsWith('docs/') || file.startsWith('.github/pages/')
+        assert.ok(git('diff', '--name-only', tag, 'HEAD').split('\n').filter(Boolean).every(unchangedApp), 'Unreleased desktop app changes require the normal push release before server compatibility capture')
         return tag.slice(1)
     }
     assert.match(process.env.GITHUB_RUN_NUMBER || '', /^[1-9]\d*$/)

@@ -35,10 +35,24 @@ try {
     assert.equal(provenance.dirty, false)
     assert.equal(provenance.versionStamp.version, '0.1.7')
     git('restore', 'package.json', 'package-lock.json')
+    // Review policies and workflow maintenance can land after a release
+    // without publishing another installer. Capture still needs the last tag.
+    mkdirSync(path.join(directory, '.github/workflows'), { recursive: true })
+    for (const file of ['AGENTS.md', '.github/workflows/ci.yml', '.github/workflows/code-review.yml']) {
+        writeFileSync(path.join(directory, file), readFileSync(path.join(__dirname, '..', file)))
+        git('add', file)
+    }
+    git('commit', '-m', 'Update repository checks')
+    for (const event of ['schedule', 'workflow_dispatch']) {
+        run(event)
+        assert.equal(JSON.parse(readFileSync(path.join(directory, 'package.json'))).version, '0.1.7')
+        git('restore', 'package.json', 'package-lock.json')
+    }
     writeFileSync(path.join(directory, 'main.js'), readFileSync(path.join(__dirname, '../main.js')))
     git('add', 'main.js')
     git('commit', '-m', 'Change the desktop app')
     assert.throws(() => run('schedule'), /Unreleased desktop app changes/)
+    assert.throws(() => run('workflow_dispatch'), /Unreleased desktop app changes/)
     run('push')
     assert.equal(JSON.parse(readFileSync(path.join(directory, 'package.json'))).version, '0.1.20', 'Normal push release numbering must stay unchanged')
     console.log('Scheduled capture identity and push release numbering verified with real git history.')
