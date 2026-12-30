@@ -1,0 +1,21 @@
+.github/workflows/code-review.yml
+  s_b5799e2ebf146c::t_7a0144eeab24b6 1-19
+AGENTS.md
+  s_b5799e2ebf146c::t_b30a4b29ced642 1-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "13818fea702f138c6c5b38ed8678eb5a150b6072",
+  "prompts": {},
+  "sessions": {
+    "s_b5799e2ebf146c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c558-f57d-7eb2-98a7-496d34cdbdac",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
